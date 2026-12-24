@@ -12,10 +12,8 @@ static Vec3 RotateY(const Vec3& p, float angle) {
 
 Pose EvaluateCharacterPose(const StudioState& state) {
     Pose out{};
-    const bool motionActive = (state.mode == WorkspaceMode::Motion) || (state.posePreset == PosePreset::Stride);
-    const PosePreset p = (state.mode == WorkspaceMode::Rig && state.posePreset == PosePreset::Still)
-        ? PosePreset::APose
-        : state.posePreset;
+    const bool motionActive = (state.mode == WorkspaceMode::MotionMatch || state.mode == WorkspaceMode::Animate);
+    const PosePreset p = state.posePreset;
 
     const float t = state.animTime;
     const float speedScale = motionActive ? Clamp(std::hypot(state.steerX, state.steerZ), 0.25f, 1.25f) : 0.0f;
@@ -83,21 +81,21 @@ Pose EvaluateCharacterPose(const StudioState& state) {
         haL = {0.22f, 1.06f, 0.44f};
         haR = {-0.22f, 1.06f, 0.44f};
     } else {
-        // Subtle breathing contrapposto hero stance
-        const float breath = std::sin(t * 1.6f) * 0.009f;
+        // Calm upright heroic stance matching reference
+        const float breath = std::sin(t * 1.4f) * 0.006f;
         hipY = 0.96f + breath;
-        torsoTwist = 0.14f;
-        torsoLean = 0.03f;
-        hpL = {0.115f, hipY - 0.03f, 0.02f};
-        hpR = {-0.115f, hipY - 0.05f, -0.02f};
-        knL = {0.145f, 0.50f, 0.08f};
-        knR = {-0.145f, 0.50f, -0.02f};
-        ftL = {0.145f, 0.07f, 0.10f};
-        ftR = {-0.155f, 0.07f, -0.09f};
-        elL = {0.29f, 1.21f + breath, -0.03f};
-        elR = {-0.30f, 1.20f + breath, -0.09f};
-        haL = {0.31f, 0.95f + breath, 0.12f};
-        haR = {-0.32f, 0.94f + breath, -0.02f};
+        torsoTwist = 0.04f;
+        torsoLean = 0.02f;
+        hpL = {0.115f, hipY - 0.03f, 0.01f};
+        hpR = {-0.115f, hipY - 0.03f, -0.01f};
+        knL = {0.145f, 0.50f, 0.04f};
+        knR = {-0.145f, 0.50f, 0.02f};
+        ftL = {0.165f, 0.07f, 0.04f};
+        ftR = {-0.165f, 0.07f, -0.04f};
+        elL = {0.27f, 1.21f + breath, -0.01f};
+        elR = {-0.27f, 1.21f + breath, -0.01f};
+        haL = {0.31f, 0.94f + breath, 0.08f};
+        haR = {-0.31f, 0.94f + breath, 0.06f};
     }
 
     const Vec3 hips{bank * 0.10f, hipY, 0.0f};

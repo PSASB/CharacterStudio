@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <windowsx.h>
 #include <shellapi.h>
 
 #include "../anim/PoseLibrary.h"
@@ -35,6 +36,31 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return true;
     }
     switch (msg) {
+        case WM_NCCALCSIZE:
+            if (wParam == TRUE) return 0; // True frameless window matching reference chrome
+            break;
+        case WM_NCHITTEST: {
+            POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
+            ScreenToClient(hWnd, &pt);
+            RECT rc{};
+            GetClientRect(hWnd, &rc);
+            const int border = 6;
+            const bool left = pt.x < border;
+            const bool right = pt.x >= rc.right - border;
+            const bool top = pt.y < border;
+            const bool bot = pt.y >= rc.bottom - border;
+            if (top && left) return HTTOPLEFT;
+            if (top && right) return HTTOPRIGHT;
+            if (bot && left) return HTBOTTOMLEFT;
+            if (bot && right) return HTBOTTOMRIGHT;
+            if (left) return HTLEFT;
+            if (right) return HTRIGHT;
+            if (top) return HTTOP;
+            if (bot) return HTBOTTOM;
+            // Allow dragging the custom top 30px title bar (excluding window control buttons)
+            if (pt.y < 30 && pt.x < rc.right - 130) return HTCAPTION;
+            return HTCLIENT;
+        }
         case WM_SIZE:
             g_minimized = (wParam == SIZE_MINIMIZED);
             if (g_renderer && !g_minimized) {
@@ -64,18 +90,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"CharacterStudioWindow";
+    wc.lpszClassName = L"MotionStudioWindow";
     RegisterClassExW(&wc);
 
+    const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"CharacterStudio — Look-Dev, Rig & Motion Matching",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1440, 860,
+        0, wc.lpszClassName, L"MotionStudio",
+        style, 80, 60, 1440, 810,
         nullptr, nullptr, hInstance, nullptr);
 
     cs::Dx11Renderer renderer;
     g_renderer = &renderer;
-    if (!renderer.Init(hwnd, 1440, 860)) {
-        MessageBoxW(hwnd, L"Failed to initialize Direct3D 11 renderer.", L"CharacterStudio", MB_ICONERROR);
+    if (!renderer.Init(hwnd, 1440, 810)) {
+        MessageBoxW(hwnd, L"Failed to initialize Direct3D 11 renderer.", L"MotionStudio", MB_ICONERROR);
         return 1;
     }
 
@@ -88,9 +115,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;
 
-    // Load crisp Segoe UI font if available on Windows
     if (std::filesystem::exists("C:\\Windows\\Fonts\\segoeui.ttf")) {
-        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 15.5f);
+        io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 14.5f);
     }
     cs::ApplyArtisticStudioTheme();
     ImGui_ImplWin32_Init(hwnd);
@@ -101,7 +127,6 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     std::vector<cs::LineVertex> overlayLines;
     int captureCounter = 1;
 
-    // Support optional CLI --screenshot <out.bmp> --frames <N> for automated visual QA
     std::string autoShotPath;
     int autoShotFrames = -1;
     int argc = 0;
@@ -120,8 +145,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 autoShotFrames = _wtoi(argv[i + 1]);
             } else if (a == L"--mode") {
                 int m = _wtoi(argv[i + 1]);
-                if (m >= 0 && m <= 3) state.mode = static_cast<cs::WorkspaceMode>(m);
-                if (state.mode == cs::WorkspaceMode::Rig) state.shadingMode = cs::ShadingMode::WeightWash;
+                if (m >= 0 && m <= 4) state.mode = static_cast<cs::WorkspaceMode>(m);
             }
         }
         LocalFree(argv);
@@ -154,14 +178,17 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         const std::string path = cs::SaveProjectFileDialog(hwnd);
         if (path.empty()) return;
         if (cs::SaveProjectFile(path, state)) state.PushToast("Saved " + ExtractFilename(path));
-        else state.PushToast("Failed to save project");
     };
     callbacks.onLoadProject = [&]() {
         const std::string path = cs::OpenProjectFileDialog(hwnd);
         if (path.empty()) return;
         if (cs::LoadProjectFile(path, state)) state.PushToast("Loaded " + ExtractFilename(path));
-        else state.PushToast("Failed to load project");
     };
+    callbacks.onWinMinimize = [hwnd]() { ShowWindow(hwnd, SW_MINIMIZE); };
+    callbacks.onWinMaximize = [hwnd]() {
+        ShowWindow(hwnd, IsZoomed(hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+    };
+    callbacks.onWinClose = [hwnd]() { PostMessageW(hwnd, WM_CLOSE, 0, 0); };
 
     auto prevTime = std::chrono::steady_clock::now();
     float smoothFps = 60.0f;
@@ -184,32 +211,28 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         if (dt > 1e-4f) smoothFps = smoothFps * 0.92f + (1.0f / dt) * 0.08f;
 
         if (state.playing) state.animTime += dt;
-        if (state.turntable) { state.camYaw += dt * 0.36f; state.ptAccumSamples = 0; }
         if (state.statusToastTimer > 0.0f) state.statusToastTimer = std::max(0.0f, state.statusToastTimer - dt);
-        if (state.renderMode == cs::RenderMode::PathTracePreview && state.ptAccumSamples < 256) {
+        if (state.renderMode == cs::RenderMode::PathTrace && state.ptAccumSamples < 256) {
             state.ptAccumSamples = std::min(256, state.ptAccumSamples + 4);
         }
 
-        // Keyboard shortcuts when ImGui isn't capturing text
         if (!io.WantCaptureKeyboard) {
-            if (ImGui::IsKeyPressed(ImGuiKey_H)) state.uiVisible = !state.uiVisible;
             if (ImGui::IsKeyPressed(ImGuiKey_Space)) state.playing = !state.playing;
             if (ImGui::IsKeyPressed(ImGuiKey_F12) && callbacks.onCaptureScreenshot) callbacks.onCaptureScreenshot();
-            if (ImGui::IsKeyPressed(ImGuiKey_1)) { state.mode = cs::WorkspaceMode::Look; if (state.shadingMode == cs::ShadingMode::WeightWash) state.shadingMode = cs::ShadingMode::Lit; }
-            if (ImGui::IsKeyPressed(ImGuiKey_2)) { state.mode = cs::WorkspaceMode::Rig; state.shadingMode = cs::ShadingMode::WeightWash; }
-            if (ImGui::IsKeyPressed(ImGuiKey_3)) { state.mode = cs::WorkspaceMode::Motion; if (state.shadingMode == cs::ShadingMode::WeightWash) state.shadingMode = cs::ShadingMode::Lit; }
-            if (ImGui::IsKeyPressed(ImGuiKey_4)) { state.mode = cs::WorkspaceMode::Export; }
-
-            if (state.mode == cs::WorkspaceMode::Motion) {
-                if (ImGui::IsKeyDown(ImGuiKey_A) || ImGui::IsKeyDown(ImGuiKey_LeftArrow))  state.steerX = cs::Clamp(state.steerX - dt * 1.4f, -1.0f, 1.0f);
-                if (ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_RightArrow)) state.steerX = cs::Clamp(state.steerX + dt * 1.4f, -1.0f, 1.0f);
-                if (ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_UpArrow))    state.steerZ = cs::Clamp(state.steerZ + dt * 1.2f, -0.5f, 1.25f);
-                if (ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_DownArrow))  state.steerZ = cs::Clamp(state.steerZ - dt * 1.2f, -0.5f, 1.25f);
+            if (state.mode == cs::WorkspaceMode::MotionMatch) {
+                if (ImGui::IsKeyDown(ImGuiKey_A)) state.steerX = cs::Clamp(state.steerX - dt * 1.4f, -1.0f, 1.0f);
+                if (ImGui::IsKeyDown(ImGuiKey_D)) state.steerX = cs::Clamp(state.steerX + dt * 1.4f, -1.0f, 1.0f);
+                if (ImGui::IsKeyDown(ImGuiKey_W)) state.steerZ = cs::Clamp(state.steerZ + dt * 1.2f, -0.5f, 1.25f);
+                if (ImGui::IsKeyDown(ImGuiKey_S)) state.steerZ = cs::Clamp(state.steerZ - dt * 1.2f, -0.5f, 1.25f);
             }
         }
 
-        // Orbit / Pan / Zoom when pointer is over the viewport
-        if (!io.WantCaptureMouse) {
+        float vpX = 0, vpY = 0, vpW = 0, vpH = 0;
+        cs::GetStudioViewportRect(static_cast<float>(renderer.Width()), static_cast<float>(renderer.Height()), vpX, vpY, vpW, vpH);
+
+        const bool inViewport = (io.MousePos.x >= vpX && io.MousePos.x <= vpX + vpW &&
+                                 io.MousePos.y >= vpY && io.MousePos.y <= vpY + vpH);
+        if (inViewport && !io.WantCaptureMouse) {
             if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
                 state.camYaw -= io.MouseDelta.x * 0.007f;
                 state.camPitch = cs::Clamp(state.camPitch + io.MouseDelta.y * 0.006f, -0.35f, 0.92f);
@@ -220,12 +243,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
                 state.ptAccumSamples = 0;
             }
             if (std::abs(io.MouseWheel) > 0.01f) {
-                state.camDist = cs::Clamp(state.camDist - io.MouseWheel * 0.22f, 1.55f, 6.2f);
+                state.camDist = cs::Clamp(state.camDist - io.MouseWheel * 0.22f, 1.6f, 6.8f);
                 state.ptAccumSamples = 0;
             }
         }
 
-        // Evaluate rig pose & geometry
         const cs::Pose pose = cs::EvaluateCharacterPose(state);
         if (!state.useImportedMesh) {
             cs::BuildStudioCharacterMesh(pose, state.selectedJointIndex, characterMesh);
@@ -233,15 +255,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         cs::BuildGroundShadowDisc(pose, shadowDisc);
         cs::BuildViewportOverlayLines(state, pose, overlayLines);
 
-        // Render 3D viewport -> blur pass for real frosted glass -> glass ImGui UI
         renderer.BeginFrame();
-        renderer.RenderScene(state, state.useImportedMesh ? importedMesh : characterMesh, shadowDisc, overlayLines);
-        renderer.PrepareFrostedGlassBackdrop();
+        renderer.RenderScene(state, state.useImportedMesh ? importedMesh : characterMesh, shadowDisc, overlayLines, vpX, vpY, vpW, vpH);
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
-        cs::DrawArtisticStudioUI(state, pose, smoothFps, renderer.BlurredSceneSRV(), callbacks);
+        cs::DrawArtisticStudioUI(state, pose, smoothFps, callbacks);
         ImGui::Render();
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 

@@ -6,54 +6,43 @@ namespace cs {
 
 void ApplyArtisticStudioTheme() {
     ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowPadding = ImVec2(12.0f, 10.0f);
-    s.FramePadding = ImVec2(7.0f, 3.0f);
-    s.ItemSpacing = ImVec2(8.0f, 5.0f);
+    s.WindowPadding = ImVec2(0.0f, 0.0f);
+    s.FramePadding = ImVec2(8.0f, 4.0f);
+    s.ItemSpacing = ImVec2(8.0f, 6.0f);
     s.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
-    s.WindowRounding = 14.0f;
-    s.ChildRounding = 9.0f;
-    s.FrameRounding = 7.0f;
-    s.PopupRounding = 10.0f;
-    s.GrabRounding = 7.0f;
-    s.TabRounding = 7.0f;
-    s.ScrollbarSize = 6.0f;
-    s.ScrollbarRounding = 6.0f;
-    s.WindowBorderSize = 0.0f; // Drawn manually as liquid-glass specular rim
+    s.WindowRounding = 0.0f;
+    s.ChildRounding = 6.0f;
+    s.FrameRounding = 5.0f;
+    s.PopupRounding = 6.0f;
+    s.GrabRounding = 10.0f;
+    s.ScrollbarSize = 7.0f;
+    s.ScrollbarRounding = 4.0f;
+    s.WindowBorderSize = 0.0f;
     s.FrameBorderSize = 0.0f;
-    s.GrabMinSize = 8.0f;
+    s.GrabMinSize = 11.0f;
 
     ImVec4* c = s.Colors;
-    const ImVec4 white(1.00f, 1.00f, 1.00f, 1.00f);
-    const ImVec4 silver(0.62f, 0.62f, 0.64f, 1.00f);
-    const ImVec4 glassHover(1.00f, 1.00f, 1.00f, 0.14f);
-    const ImVec4 glassActive(1.00f, 1.00f, 1.00f, 0.22f);
-    const ImVec4 frameBg(1.00f, 1.00f, 1.00f, 0.07f);
-    const ImVec4 border(1.00f, 1.00f, 1.00f, 0.16f);
-
-    c[ImGuiCol_Text] = white;
-    c[ImGuiCol_TextDisabled] = silver;
-    c[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f); // Glass backdrop painted per panel
-    c[ImGuiCol_ChildBg] = ImVec4(1.00f, 1.00f, 1.00f, 0.04f);
-    c[ImGuiCol_PopupBg] = ImVec4(0.06f, 0.06f, 0.065f, 0.92f);
-    c[ImGuiCol_Border] = border;
-    c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_FrameBg] = frameBg;
-    c[ImGuiCol_FrameBgHovered] = glassHover;
-    c[ImGuiCol_FrameBgActive] = glassActive;
-    c[ImGuiCol_Button] = ImVec4(1.00f, 1.00f, 1.00f, 0.06f);
-    c[ImGuiCol_ButtonHovered] = glassHover;
-    c[ImGuiCol_ButtonActive] = glassActive;
-    c[ImGuiCol_SliderGrab] = white;
-    c[ImGuiCol_SliderGrabActive] = white;
-    c[ImGuiCol_CheckMark] = white;
-    c[ImGuiCol_Header] = glassActive;
-    c[ImGuiCol_HeaderHovered] = glassHover;
-    c[ImGuiCol_HeaderActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.28f);
-    c[ImGuiCol_Separator] = ImVec4(1.00f, 1.00f, 1.00f, 0.10f);
-    c[ImGuiCol_PlotHistogram] = ImVec4(0.95f, 0.95f, 0.96f, 0.92f);
-    c[ImGuiCol_ResizeGrip] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ResizeGripHovered] = glassHover;
-    c[ImGuiCol_ResizeGripActive] = white;
+    // Exact slate dark palette from MotionStudio reference
+    c[ImGuiCol_Text]                 = ImVec4(0.91f, 0.925f, 0.95f, 1.0f);
+    c[ImGuiCol_TextDisabled]         = ImVec4(0.56f, 0.60f, 0.66f, 1.0f);
+    c[ImGuiCol_WindowBg]             = ImVec4(0.086f, 0.098f, 0.125f, 1.0f); // #161920
+    c[ImGuiCol_ChildBg]              = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+    c[ImGuiCol_PopupBg]              = ImVec4(0.098f, 0.114f, 0.145f, 0.98f);
+    c[ImGuiCol_Border]               = ImVec4(0.169f, 0.192f, 0.235f, 1.0f); // #2B313C
+    c[ImGuiCol_BorderShadow]         = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_FrameBg]              = ImVec4(0.110f, 0.125f, 0.161f, 1.0f); // #1C2029
+    c[ImGuiCol_FrameBgHovered]       = ImVec4(0.145f, 0.165f, 0.208f, 1.0f);
+    c[ImGuiCol_FrameBgActive]        = ImVec4(0.175f, 0.200f, 0.250f, 1.0f);
+    c[ImGuiCol_Button]               = ImVec4(0.110f, 0.125f, 0.161f, 1.0f);
+    c[ImGuiCol_ButtonHovered]        = ImVec4(0.160f, 0.184f, 0.232f, 1.0f);
+    c[ImGuiCol_ButtonActive]         = ImVec4(0.200f, 0.235f, 0.295f, 1.0f);
+    c[ImGuiCol_SliderGrab]           = ImVec4(0.56f, 0.60f, 0.67f, 1.0f);
+    c[ImGuiCol_SliderGrabActive]     = ImVec4(0.84f, 0.87f, 0.92f, 1.0f);
+    c[ImGuiCol_CheckMark]            = ImVec4(0.32f, 0.64f, 0.96f, 1.0f);
+    c[ImGuiCol_Header]               = ImVec4(0.145f, 0.173f, 0.220f, 1.0f);
+    c[ImGuiCol_HeaderHovered]        = ImVec4(0.165f, 0.195f, 0.248f, 1.0f);
+    c[ImGuiCol_HeaderActive]         = ImVec4(0.190f, 0.225f, 0.285f, 1.0f);
+    c[ImGuiCol_Separator]            = ImVec4(0.169f, 0.192f, 0.235f, 1.0f);
 }
 
 } // namespace cs

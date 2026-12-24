@@ -161,12 +161,12 @@ void BuildStudioCharacterMesh(const Pose& pose, int selectedJoint, MeshData& out
         return 0.0f;
     };
 
-    // Pure gallery monochrome material palette: matte alabaster ceramic + obsidian cloth + brushed chrome + neutral skin
-    const Vec3 cArmor{0.62f, 0.62f, 0.63f};
-    const Vec3 cSlate{0.16f, 0.16f, 0.17f};
-    const Vec3 cSuit{0.08f, 0.08f, 0.085f};
-    const Vec3 cTitanium{0.78f, 0.78f, 0.80f};
-    const Vec3 cSkin{0.72f, 0.70f, 0.69f};
+    // Dark tactical slate-charcoal armor matching reference character palette
+    const Vec3 cArmor{0.20f, 0.215f, 0.235f};
+    const Vec3 cSlate{0.10f, 0.108f, 0.120f};
+    const Vec3 cSuit{0.065f, 0.070f, 0.078f};
+    const Vec3 cTitanium{0.46f, 0.48f, 0.52f};
+    const Vec3 cSkin{0.76f, 0.58f, 0.48f};
 
     // Pelvis & torso core (clean non-overlapping sculptural proportions)
     AppendEllipsoid(outMesh, J[J_Hips], {0.148f, 0.088f, 0.106f}, cSuit, 0.72f, 0.02f, 1.0f, jw(J_Hips));
@@ -274,25 +274,18 @@ void BuildViewportOverlayLines(const StudioState& state, const Pose& pose, std::
         PushCircle(outLines, {0.0f, 0.005f, 0.0f}, 0.72f, {1.0f, 1.0f, 1.0f, 0.18f}, 1, 64);
     }
 
-    // Hairline pure white skeleton overlay (Rig mode or toggled)
-    if (state.showSkeleton || state.mode == WorkspaceMode::Rig) {
+    // Hairline skeleton overlay (only when toggled via Bones button)
+    if (state.showSkeleton) {
         const auto& h = GetSkeletonHierarchy();
-        const Vec4 boneCol{1.0f, 1.0f, 1.0f, state.mode == WorkspaceMode::Rig ? 0.92f : 0.70f};
+        const Vec4 boneCol{0.45f, 0.78f, 1.0f, 0.90f};
         for (int i = 1; i < J_Count; ++i) {
             outLines.push_back({pose.positions[h[i].parent], boneCol});
             outLines.push_back({pose.positions[i], boneCol});
         }
-        if (state.mode == WorkspaceMode::Rig && state.selectedJointIndex >= 0 && state.selectedJointIndex < J_Count) {
-            const Vec3 jp = pose.positions[state.selectedJointIndex];
-            // Minimal monochrome white/silver ring gizmo
-            PushCircle(outLines, jp, 0.145f, {1.0f, 1.0f, 1.0f, 0.95f}, 0, 40);
-            PushCircle(outLines, jp, 0.145f, {0.82f, 0.82f, 0.82f, 0.55f}, 1, 40);
-            PushCircle(outLines, jp, 0.145f, {0.62f, 0.62f, 0.62f, 0.45f}, 2, 40);
-        }
     }
 
-    // Motion Matching pure white/silver trajectory ribbon + monochrome foot-contact rings
-    if (state.mode == WorkspaceMode::Motion) {
+    // Motion Matching trajectory ribbon + foot-contact rings
+    if (state.mode == WorkspaceMode::MotionMatch || state.mode == WorkspaceMode::Animate) {
         if (state.showTrajectory) {
             const auto arc = EvaluateTrajectoryArc(state);
             const Vec4 desiredCol{1.0f, 1.0f, 1.0f, 0.96f};

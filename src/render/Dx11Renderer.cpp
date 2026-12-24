@@ -355,8 +355,19 @@ void Dx11Renderer::BeginFrame() {
     m_context->ClearDepthStencilView(m_dsv.Get(), D3D11_CLEAR_DEPTH, 1.0f, 0);
 }
 
-void Dx11Renderer::RenderScene(const StudioState& state, const MeshData& character, const MeshData& shadowDisc, const std::vector<LineVertex>& lines) {
-    const float aspect = static_cast<float>(m_width) / static_cast<float>(m_height > 0 ? m_height : 1);
+void Dx11Renderer::RenderScene(const StudioState& state, const MeshData& character, const MeshData& shadowDisc, const std::vector<LineVertex>& lines,
+                               float vpX, float vpY, float vpW, float vpH) {
+    const float rw = (vpW > 10.0f) ? vpW : static_cast<float>(m_width);
+    const float rh = (vpH > 10.0f) ? vpH : static_cast<float>(m_height);
+    D3D11_VIEWPORT sceneVp{};
+    sceneVp.TopLeftX = vpX;
+    sceneVp.TopLeftY = vpY;
+    sceneVp.Width = rw;
+    sceneVp.Height = rh;
+    sceneVp.MaxDepth = 1.0f;
+    m_context->RSSetViewports(1, &sceneVp);
+
+    const float aspect = rw / (rh > 1.0f ? rh : 1.0f);
     const Vec3 target{0.0f, state.camTargetY, 0.0f};
     const float cp = std::cos(state.camPitch);
     const Vec3 eye{
@@ -369,7 +380,7 @@ void Dx11Renderer::RenderScene(const StudioState& state, const MeshData& charact
     const Mat4 vp = Mat4::Mul(proj, view);
 
     // 1. Studio cyclorama backdrop
-    const float ptProg = (state.renderMode == RenderMode::PathTracePreview)
+    const float ptProg = (state.renderMode == RenderMode::PathTrace)
         ? Clamp(static_cast<float>(state.ptAccumSamples) / 256.0f, 0.0f, 1.0f)
         : 0.0f;
     BackdropCBData bcb{};
@@ -479,6 +490,13 @@ void Dx11Renderer::RenderScene(const StudioState& state, const MeshData& charact
         m_context->IASetVertexBuffers(0, 1, m_lineVB.GetAddressOf(), &stride, &offset);
         m_context->Draw(static_cast<UINT>(lines.size()), 0);
     }
+
+    // Restore full window viewport for ImGui chrome
+    D3D11_VIEWPORT fullVp{};
+    fullVp.Width = static_cast<float>(m_width);
+    fullVp.Height = static_cast<float>(m_height);
+    fullVp.MaxDepth = 1.0f;
+    m_context->RSSetViewports(1, &fullVp);
 }
 
 void Dx11Renderer::PrepareFrostedGlassBackdrop() {

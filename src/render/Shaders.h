@@ -34,20 +34,20 @@ float4 PSMain(VSOut i) : SV_Target {
     centered.x *= 1.35;
     float d = length(centered);
 
-    float3 topCol = float3(0.068, 0.068, 0.070);
-    float3 midCol = float3(0.145, 0.145, 0.148);
-    float3 botCol = float3(0.022, 0.022, 0.024);
+    float3 topCol = float3(0.055, 0.062, 0.075);
+    float3 midCol = float3(0.120, 0.132, 0.152);
+    float3 botCol = float3(0.032, 0.036, 0.042);
 
     if (uParams.x > 0.5 && uParams.x < 1.5) {
-        // High-contrast monochrome gallery
-        topCol = float3(0.020, 0.020, 0.020);
-        midCol = float3(0.095, 0.095, 0.098);
-        botCol = float3(0.008, 0.008, 0.009);
+        // Hero Dramatic
+        topCol = float3(0.025, 0.028, 0.035);
+        midCol = float3(0.082, 0.088, 0.102);
+        botCol = float3(0.014, 0.016, 0.020);
     } else if (uParams.x >= 1.5) {
-        // Soft light-gray cyclorama
-        topCol = float3(0.16, 0.16, 0.165);
-        midCol = float3(0.24, 0.24, 0.245);
-        botCol = float3(0.075, 0.075, 0.078);
+        // Overcast
+        topCol = float3(0.15, 0.165, 0.19);
+        midCol = float3(0.22, 0.235, 0.26);
+        botCol = float3(0.075, 0.082, 0.095);
     }
 
     float3 col = lerp(midCol, topCol, smoothstep(0.0, 0.85, d));

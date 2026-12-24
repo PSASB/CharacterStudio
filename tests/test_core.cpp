@@ -26,7 +26,7 @@ int main() {
     assert(p.positions[cs::J_Hips].y > p.positions[cs::J_Foot_L].y);
 
     // 3. Trajectory & cost evaluation sanity
-    st.mode = cs::WorkspaceMode::Motion;
+    st.mode = cs::WorkspaceMode::MotionMatch;
     st.steerX = 0.6f;
     st.steerZ = 1.0f;
     const auto arc = cs::EvaluateTrajectoryArc(st);

@@ -21,7 +21,8 @@ public:
     void Resize(uint32_t width, uint32_t height);
 
     void BeginFrame();
-    void RenderScene(const StudioState& state, const MeshData& character, const MeshData& shadowDisc, const std::vector<LineVertex>& lines);
+    void RenderScene(const StudioState& state, const MeshData& character, const MeshData& shadowDisc, const std::vector<LineVertex>& lines,
+                     float vpX = 0.0f, float vpY = 0.0f, float vpW = 0.0f, float vpH = 0.0f);
     void PrepareFrostedGlassBackdrop();
     void EndFrame(bool vsync = true);
 
