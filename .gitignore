@@ -31,6 +31,8 @@ third_party/WickedEngine/
 third_party/ufbx/
 third_party/ozz-animation/
 third_party/fastgltf/
+third_party/cgltf/
+third_party/stb/
 third_party/tinygltf/
 third_party/nanoflann/
 third_party/libigl/
