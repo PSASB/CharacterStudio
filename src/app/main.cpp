@@ -10,13 +10,13 @@
 #include "../core/Types.h"
 #include "../io/FileDialog.h"
 #include "../io/ObjLoader.h"
-#include "../render/Dx11Renderer.h"
+#include "../render/Dx12Renderer.h"
 #include "../render/MeshBuilder.h"
 #include "StudioUI.h"
 #include "Theme.h"
 
 #include <imgui.h>
-#include <backends/imgui_impl_dx11.h>
+#include <backends/imgui_impl_dx12.h>
 #include <backends/imgui_impl_win32.h>
 
 #include <algorithm>
@@ -27,7 +27,7 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 namespace {
-cs::Dx11Renderer* g_renderer = nullptr;
+cs::Dx12Renderer* g_renderer = nullptr;
 bool g_minimized = false;
 }
 
@@ -37,7 +37,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     }
     switch (msg) {
         case WM_NCCALCSIZE:
-            if (wParam == TRUE) return 0; // True frameless window matching reference chrome
+            if (wParam == TRUE) return 0;
             break;
         case WM_NCHITTEST: {
             POINT pt{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -57,7 +57,6 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (right) return HTRIGHT;
             if (top) return HTTOP;
             if (bot) return HTBOTTOM;
-            // Allow dragging the custom top 30px title bar (excluding window control buttons)
             if (pt.y < 30 && pt.x < rc.right - 130) return HTCAPTION;
             return HTCLIENT;
         }
@@ -90,19 +89,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     wc.lpfnWndProc = WndProc;
     wc.hInstance = hInstance;
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"MotionStudioWindow";
+    wc.lpszClassName = L"MotionStudioWindowDX12";
     RegisterClassExW(&wc);
 
     const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
     HWND hwnd = CreateWindowExW(
-        0, wc.lpszClassName, L"MotionStudio",
+        0, wc.lpszClassName, L"MotionStudio (DirectX 12)",
         style, 80, 60, 1440, 810,
         nullptr, nullptr, hInstance, nullptr);
 
-    cs::Dx11Renderer renderer;
+    cs::Dx12Renderer renderer;
     g_renderer = &renderer;
     if (!renderer.Init(hwnd, 1440, 810)) {
-        MessageBoxW(hwnd, L"Failed to initialize Direct3D 11 renderer.", L"MotionStudio", MB_ICONERROR);
+        MessageBoxW(hwnd, L"Failed to initialize Direct3D 12 renderer.", L"MotionStudio", MB_ICONERROR);
         return 1;
     }
 
@@ -120,7 +119,22 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
     cs::ApplyArtisticStudioTheme();
     ImGui_ImplWin32_Init(hwnd);
-    ImGui_ImplDX11_Init(renderer.Device(), renderer.Context());
+
+    ImGui_ImplDX12_InitInfo initInfo{};
+    initInfo.Device = renderer.Device();
+    initInfo.CommandQueue = renderer.CommandQueue();
+    initInfo.NumFramesInFlight = static_cast<int>(cs::Dx12Renderer::kFrameCount);
+    initInfo.RTVFormat = renderer.RtvFormat();
+    initInfo.DSVFormat = renderer.DsvFormat();
+    initInfo.UserData = &renderer;
+    initInfo.SrvDescriptorHeap = renderer.SrvHeap();
+    initInfo.SrvDescriptorAllocFn = [](ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
+        static_cast<cs::Dx12Renderer*>(info->UserData)->AllocSrvDescriptor(cpu, gpu);
+    };
+    initInfo.SrvDescriptorFreeFn = [](ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE gpu) {
+        static_cast<cs::Dx12Renderer*>(info->UserData)->FreeSrvDescriptor(cpu, gpu);
+    };
+    ImGui_ImplDX12_Init(&initInfo);
 
     cs::StudioState state;
     cs::MeshData characterMesh, importedMesh, shadowDisc;
@@ -165,14 +179,12 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             state.PushToast("Import failed: " + err, 4.0f);
         }
     };
+    bool pendingCapture = false;
+    std::string pendingCapturePath;
     callbacks.onCaptureScreenshot = [&]() {
         std::filesystem::create_directories("captures");
-        const std::string file = "captures/capture_" + std::to_string(captureCounter++) + ".bmp";
-        if (renderer.CaptureBackbufferBmp(file)) {
-            state.PushToast("Captured " + file);
-        } else {
-            state.PushToast("Capture failed");
-        }
+        pendingCapturePath = "captures/capture_" + std::to_string(captureCounter++) + ".bmp";
+        pendingCapture = true;
     };
     callbacks.onSaveProject = [&]() {
         const std::string path = cs::SaveProjectFileDialog(hwnd);
@@ -257,15 +269,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
         renderer.BeginFrame();
         renderer.RenderScene(state, state.useImportedMesh ? importedMesh : characterMesh, shadowDisc, overlayLines, vpX, vpY, vpW, vpH);
+        renderer.PrepareForImGui();
 
-        ImGui_ImplDX11_NewFrame();
+        ImGui_ImplDX12_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         cs::DrawArtisticStudioUI(state, pose, smoothFps, callbacks);
         ImGui::Render();
-        ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+        ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), renderer.CommandList());
 
         ++frameCount;
+        if (pendingCapture) {
+            if (renderer.CaptureBackbufferBmp(pendingCapturePath)) {
+                state.PushToast("Captured " + pendingCapturePath);
+            } else {
+                state.PushToast("Capture failed");
+            }
+            pendingCapture = false;
+        }
         if (!autoShotPath.empty() && autoShotFrames > 0 && frameCount == autoShotFrames) {
             renderer.CaptureBackbufferBmp(autoShotPath);
             running = false;
@@ -273,7 +294,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         renderer.EndFrame(true);
     }
 
-    ImGui_ImplDX11_Shutdown();
+    renderer.WaitForGpu();
+    ImGui_ImplDX12_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
     renderer.Shutdown();

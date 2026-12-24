@@ -30,7 +30,7 @@ add_library(imgui STATIC
     ${IMGUI_DIR}/imgui_tables.cpp
     ${IMGUI_DIR}/imgui_widgets.cpp
     ${IMGUI_DIR}/backends/imgui_impl_win32.cpp
-    ${IMGUI_DIR}/backends/imgui_impl_dx11.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp
 )
 target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
 
@@ -40,13 +40,13 @@ add_executable(CharacterStudio WIN32
     src/app/StudioUI.cpp
     src/io/ObjLoader.cpp
     src/io/FileDialog.cpp
-    src/render/Dx11Renderer.cpp
+    src/render/Dx12Renderer.cpp
     src/render/MeshBuilder.cpp
 )
 target_link_libraries(CharacterStudio PRIVATE
     cs_core
     imgui
-    d3d11
+    d3d12
     dxgi
     d3dcompiler
     comdlg32
