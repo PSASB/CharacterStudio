@@ -1,0 +1,42 @@
+# Build artifacts
+build/
+build-*/
+out/
+bin/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.log
+
+# IDE / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.sln.docstates
+Thumbs.db
+.DS_Store
+
+# Local captures & temp
+captures/
+*.png
+!docs/*.png
+
+# Third-party repos fetched by CMake/git (keep third_party empty except docs)
+third_party/imgui/
+third_party/WickedEngine/
+third_party/ufbx/
+third_party/ozz-animation/
+third_party/fastgltf/
+third_party/tinygltf/
+third_party/nanoflann/
+third_party/libigl/
+third_party/eigen/
+
+# Non-commercial R&D mocap datasets — NEVER commit
+assets/mocap_local/
+lafan1/
+*.bvh

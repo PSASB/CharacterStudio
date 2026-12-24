@@ -1,0 +1,43 @@
+name: Windows Build & Test CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Dear ImGui (docking)
+        run: git clone --depth 1 --branch docking https://github.com/ocornut/imgui.git third_party/imgui
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure (win-x64-release)
+        run: cmake --preset win-x64-release
+
+      - name: Build CharacterStudio.exe + Unit Tests
+        run: cmake --build --preset win-x64-release
+
+      - name: Run Headless Unit Tests
+        run: ctest --preset win-x64-release --output-on-failure
+
+      - name: Verify Executable Output
+        shell: pwsh
+        run: |
+          $exe = "build/win-x64-release/CharacterStudio.exe"
+          if (!(Test-Path $exe)) { throw "Missing $exe" }
+          Get-Item $exe | Select-Object Name, Length
+
+      - name: Upload Release Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CharacterStudio-win64-release
+          path: build/win-x64-release/CharacterStudio.exe

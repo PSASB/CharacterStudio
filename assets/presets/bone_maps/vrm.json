@@ -1,0 +1,30 @@
+{
+  "name": "VRM 1.0",
+  "upAxis": "Y",
+  "unitScaleToMeters": 1.0,
+  "detectTokens": ["hips", "leftUpperArm", "rightUpperLeg"],
+  "bones": {
+    "Hips": "hips",
+    "Spine01": "spine",
+    "Chest": "chest",
+    "UpperChest": "upperChest",
+    "Neck": "neck",
+    "Head": "head",
+    "Clavicle_L": "leftShoulder",
+    "UpperArm_L": "leftUpperArm",
+    "LowerArm_L": "leftLowerArm",
+    "Hand_L": "leftHand",
+    "Clavicle_R": "rightShoulder",
+    "UpperArm_R": "rightUpperArm",
+    "LowerArm_R": "rightLowerArm",
+    "Hand_R": "rightHand",
+    "Thigh_L": "leftUpperLeg",
+    "Calf_L": "leftLowerLeg",
+    "Foot_L": "leftFoot",
+    "Toe_L": "leftToes",
+    "Thigh_R": "rightUpperLeg",
+    "Calf_R": "rightLowerLeg",
+    "Foot_R": "rightFoot",
+    "Toe_R": "rightToes"
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "Mixamo",
+  "upAxis": "Y",
+  "unitScaleToMeters": 0.01,
+  "detectTokens": ["mixamorig:Hips", "mixamorig:LeftArm"],
+  "bones": {
+    "Hips": "mixamorig:Hips",
+    "Spine01": "mixamorig:Spine",
+    "Spine02": "mixamorig:Spine1",
+    "Chest": "mixamorig:Spine2",
+    "Neck": "mixamorig:Neck",
+    "Head": "mixamorig:Head",
+    "Clavicle_L": "mixamorig:LeftShoulder",
+    "UpperArm_L": "mixamorig:LeftArm",
+    "LowerArm_L": "mixamorig:LeftForeArm",
+    "Hand_L": "mixamorig:LeftHand",
+    "Clavicle_R": "mixamorig:RightShoulder",
+    "UpperArm_R": "mixamorig:RightArm",
+    "LowerArm_R": "mixamorig:RightForeArm",
+    "Hand_R": "mixamorig:RightHand",
+    "Thigh_L": "mixamorig:LeftUpLeg",
+    "Calf_L": "mixamorig:LeftLeg",
+    "Foot_L": "mixamorig:LeftFoot",
+    "Toe_L": "mixamorig:LeftToeBase",
+    "Thigh_R": "mixamorig:RightUpLeg",
+    "Calf_R": "mixamorig:RightLeg",
+    "Foot_R": "mixamorig:RightFoot",
+    "Toe_R": "mixamorig:RightToeBase"
+  }
+}

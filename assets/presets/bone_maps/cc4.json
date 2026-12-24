@@ -1,0 +1,30 @@
+{
+  "name": "Character Creator 4 (CC4)",
+  "upAxis": "Y",
+  "unitScaleToMeters": 0.01,
+  "detectTokens": ["CC_Base_Hip", "CC_Base_Pelvis"],
+  "bones": {
+    "Hips": "CC_Base_Hip",
+    "Spine01": "CC_Base_Waist",
+    "Spine02": "CC_Base_Spine01",
+    "Chest": "CC_Base_Spine02",
+    "Neck": "CC_Base_NeckTwist01",
+    "Head": "CC_Base_Head",
+    "Clavicle_L": "CC_Base_L_Clavicle",
+    "UpperArm_L": "CC_Base_L_Upperarm",
+    "LowerArm_L": "CC_Base_L_Forearm",
+    "Hand_L": "CC_Base_L_Hand",
+    "Clavicle_R": "CC_Base_R_Clavicle",
+    "UpperArm_R": "CC_Base_R_Upperarm",
+    "LowerArm_R": "CC_Base_R_Forearm",
+    "Hand_R": "CC_Base_R_Hand",
+    "Thigh_L": "CC_Base_L_Thigh",
+    "Calf_L": "CC_Base_L_Calf",
+    "Foot_L": "CC_Base_L_Foot",
+    "Toe_L": "CC_Base_L_ToeBase",
+    "Thigh_R": "CC_Base_R_Thigh",
+    "Calf_R": "CC_Base_R_Calf",
+    "Foot_R": "CC_Base_R_Foot",
+    "Toe_R": "CC_Base_R_ToeBase"
+  }
+}

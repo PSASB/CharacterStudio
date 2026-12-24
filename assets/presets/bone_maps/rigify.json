@@ -1,0 +1,30 @@
+{
+  "name": "Blender Rigify",
+  "upAxis": "Z",
+  "unitScaleToMeters": 1.0,
+  "detectTokens": ["DEF-spine", "DEF-upper_arm.L"],
+  "bones": {
+    "Hips": "DEF-spine",
+    "Spine01": "DEF-spine.001",
+    "Spine02": "DEF-spine.002",
+    "Chest": "DEF-spine.003",
+    "Neck": "DEF-spine.004",
+    "Head": "DEF-spine.006",
+    "Clavicle_L": "DEF-shoulder.L",
+    "UpperArm_L": "DEF-upper_arm.L",
+    "LowerArm_L": "DEF-forearm.L",
+    "Hand_L": "DEF-hand.L",
+    "Clavicle_R": "DEF-shoulder.R",
+    "UpperArm_R": "DEF-upper_arm.R",
+    "LowerArm_R": "DEF-forearm.R",
+    "Hand_R": "DEF-hand.R",
+    "Thigh_L": "DEF-thigh.L",
+    "Calf_L": "DEF-shin.L",
+    "Foot_L": "DEF-foot.L",
+    "Toe_L": "DEF-toe.L",
+    "Thigh_R": "DEF-thigh.R",
+    "Calf_R": "DEF-shin.R",
+    "Foot_R": "DEF-foot.R",
+    "Toe_R": "DEF-toe.R"
+  }
+}

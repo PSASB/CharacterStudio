@@ -1,0 +1,30 @@
+{
+  "name": "UE5 Mannequin",
+  "upAxis": "Z",
+  "unitScaleToMeters": 0.01,
+  "detectTokens": ["pelvis", "spine_03", "upperarm_l", "ball_l"],
+  "bones": {
+    "Hips": "pelvis",
+    "Spine01": "spine_01",
+    "Spine02": "spine_02",
+    "Chest": "spine_03",
+    "Neck": "neck_01",
+    "Head": "head",
+    "Clavicle_L": "clavicle_l",
+    "UpperArm_L": "upperarm_l",
+    "LowerArm_L": "lowerarm_l",
+    "Hand_L": "hand_l",
+    "Clavicle_R": "clavicle_r",
+    "UpperArm_R": "upperarm_r",
+    "LowerArm_R": "lowerarm_r",
+    "Hand_R": "hand_r",
+    "Thigh_L": "thigh_l",
+    "Calf_L": "calf_l",
+    "Foot_L": "foot_l",
+    "Toe_L": "ball_l",
+    "Thigh_R": "thigh_r",
+    "Calf_R": "calf_r",
+    "Foot_R": "foot_r",
+    "Toe_R": "ball_r"
+  }
+}

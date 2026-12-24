@@ -1,0 +1,39 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "win-x64-release",
+      "displayName": "Windows x64 Release (Ninja + MSVC)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-x64-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CS_BUILD_TESTS": "ON",
+        "CS_ENABLE_WICKED_BACKEND": "OFF"
+      }
+    },
+    {
+      "name": "win-x64-debug",
+      "displayName": "Windows x64 Debug (Ninja + MSVC)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/win-x64-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CS_BUILD_TESTS": "ON",
+        "CS_ENABLE_WICKED_BACKEND": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win-x64-release", "configurePreset": "win-x64-release" },
+    { "name": "win-x64-debug", "configurePreset": "win-x64-debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "win-x64-release",
+      "configurePreset": "win-x64-release",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
