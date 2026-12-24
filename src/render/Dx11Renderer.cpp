@@ -28,6 +28,10 @@ struct alignas(16) LineCBData {
     Mat4 viewProj;
 };
 
+struct alignas(16) BlurCBData {
+    float dirAndTexel[4];
+};
+
 struct GpuVertex {
     float px, py, pz;
     float nx, ny, nz;
@@ -95,6 +99,13 @@ void Dx11Renderer::Shutdown() {
     if (m_shadowVB) { m_shadowVB->Release(); m_shadowVB = nullptr; }
     if (m_shadowIB) { m_shadowIB->Release(); m_shadowIB = nullptr; }
     m_lineVB.Reset();
+    m_sceneSRV.Reset();
+    m_sceneTex.Reset();
+    for (int i = 0; i < 2; ++i) {
+        m_blurSRV[i].Reset();
+        m_blurRTV[i].Reset();
+        m_blurTex[i].Reset();
+    }
     m_rtv.Reset();
     m_dsv.Reset();
     m_swapChain.Reset();
@@ -123,6 +134,37 @@ bool Dx11Renderer::CreateRenderTargets() {
     ComPtr<ID3D11Texture2D> depthTex;
     if (FAILED(m_device->CreateTexture2D(&dsDesc, nullptr, depthTex.GetAddressOf()))) return false;
     if (FAILED(m_device->CreateDepthStencilView(depthTex.Get(), nullptr, m_dsv.GetAddressOf()))) return false;
+
+    // Resolved scene texture + half-res ping-pong targets for real frosted-glass blur
+    m_sceneSRV.Reset();
+    m_sceneTex.Reset();
+    D3D11_TEXTURE2D_DESC scDesc = bbDesc;
+    scDesc.SampleDesc.Count = 1;
+    scDesc.SampleDesc.Quality = 0;
+    scDesc.Usage = D3D11_USAGE_DEFAULT;
+    scDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(m_device->CreateTexture2D(&scDesc, nullptr, m_sceneTex.GetAddressOf()))) return false;
+    if (FAILED(m_device->CreateShaderResourceView(m_sceneTex.Get(), nullptr, m_sceneSRV.GetAddressOf()))) return false;
+
+    m_blurW = bbDesc.Width > 2 ? bbDesc.Width / 2 : 1;
+    m_blurH = bbDesc.Height > 2 ? bbDesc.Height / 2 : 1;
+    for (int i = 0; i < 2; ++i) {
+        m_blurSRV[i].Reset();
+        m_blurRTV[i].Reset();
+        m_blurTex[i].Reset();
+        D3D11_TEXTURE2D_DESC bt{};
+        bt.Width = m_blurW;
+        bt.Height = m_blurH;
+        bt.MipLevels = 1;
+        bt.ArraySize = 1;
+        bt.Format = bbDesc.Format;
+        bt.SampleDesc.Count = 1;
+        bt.Usage = D3D11_USAGE_DEFAULT;
+        bt.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(m_device->CreateTexture2D(&bt, nullptr, m_blurTex[i].GetAddressOf()))) return false;
+        if (FAILED(m_device->CreateRenderTargetView(m_blurTex[i].Get(), nullptr, m_blurRTV[i].GetAddressOf()))) return false;
+        if (FAILED(m_device->CreateShaderResourceView(m_blurTex[i].Get(), nullptr, m_blurSRV[i].GetAddressOf()))) return false;
+    }
     return true;
 }
 
@@ -170,6 +212,21 @@ bool Dx11Renderer::CreatePipelines() {
     makeCB(sizeof(BackdropCBData), m_backdropCB);
     makeCB(sizeof(FrameCBData), m_pbrCB);
     makeCB(sizeof(LineCBData), m_lineCB);
+    makeCB(sizeof(BlurCBData), m_blurCB);
+
+    // Frosted-glass separable Gaussian blur pipeline
+    if (!CompileShader(shaders::kBlurHLSL, "VSMain", "vs_5_0", vs.ReleaseAndGetAddressOf())) return false;
+    if (!CompileShader(shaders::kBlurHLSL, "PSMain", "ps_5_0", ps.ReleaseAndGetAddressOf())) return false;
+    m_device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, m_blurVS.GetAddressOf());
+    m_device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, m_blurPS.GetAddressOf());
+
+    D3D11_SAMPLER_DESC samp{};
+    samp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    samp.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp.MaxLOD = D3D11_FLOAT32_MAX;
+    m_device->CreateSamplerState(&samp, m_linearClamp.GetAddressOf());
 
     // Rasterizer states
     D3D11_RASTERIZER_DESC rs{};
@@ -217,6 +274,13 @@ void Dx11Renderer::Resize(uint32_t width, uint32_t height) {
     m_width = width;
     m_height = height;
     m_context->OMSetRenderTargets(0, nullptr, nullptr);
+    m_sceneSRV.Reset();
+    m_sceneTex.Reset();
+    for (int i = 0; i < 2; ++i) {
+        m_blurSRV[i].Reset();
+        m_blurRTV[i].Reset();
+        m_blurTex[i].Reset();
+    }
     m_rtv.Reset();
     m_dsv.Reset();
     m_swapChain->ResizeBuffers(0, m_width, m_height, DXGI_FORMAT_UNKNOWN, 0);
@@ -415,6 +479,59 @@ void Dx11Renderer::RenderScene(const StudioState& state, const MeshData& charact
         m_context->IASetVertexBuffers(0, 1, m_lineVB.GetAddressOf(), &stride, &offset);
         m_context->Draw(static_cast<UINT>(lines.size()), 0);
     }
+}
+
+void Dx11Renderer::PrepareFrostedGlassBackdrop() {
+    ComPtr<ID3D11Texture2D> back;
+    if (FAILED(m_swapChain->GetBuffer(0, IID_PPV_ARGS(back.GetAddressOf())))) return;
+
+    D3D11_TEXTURE2D_DESC bbDesc{};
+    back->GetDesc(&bbDesc);
+    if (bbDesc.SampleDesc.Count > 1) {
+        m_context->ResolveSubresource(m_sceneTex.Get(), 0, back.Get(), 0, bbDesc.Format);
+    } else {
+        m_context->CopyResource(m_sceneTex.Get(), back.Get());
+    }
+
+    D3D11_VIEWPORT vp{};
+    vp.Width = static_cast<float>(m_blurW);
+    vp.Height = static_cast<float>(m_blurH);
+    vp.MaxDepth = 1.0f;
+    m_context->RSSetViewports(1, &vp);
+    m_context->RSSetState(m_rsSolid.Get());
+    m_context->OMSetDepthStencilState(m_dsNoDepth.Get(), 0);
+    m_context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+    m_context->IASetInputLayout(nullptr);
+    m_context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    m_context->VSSetShader(m_blurVS.Get(), nullptr, 0);
+    m_context->PSSetShader(m_blurPS.Get(), nullptr, 0);
+    m_context->PSSetSamplers(0, 1, m_linearClamp.GetAddressOf());
+    m_context->PSSetConstantBuffers(0, 1, m_blurCB.GetAddressOf());
+
+    ID3D11ShaderResourceView* nullSRV = nullptr;
+    // Pass 1: Horizontal blur (full resolved scene -> blurTex[0])
+    BlurCBData cb{{1.0f, 0.0f, 1.0f / static_cast<float>(m_blurW), 1.0f / static_cast<float>(m_blurH)}};
+    m_context->UpdateSubresource(m_blurCB.Get(), 0, nullptr, &cb, 0, 0);
+    m_context->OMSetRenderTargets(1, m_blurRTV[0].GetAddressOf(), nullptr);
+    m_context->PSSetShaderResources(0, 1, m_sceneSRV.GetAddressOf());
+    m_context->Draw(3, 0);
+    m_context->PSSetShaderResources(0, 1, &nullSRV);
+
+    // Pass 2: Vertical blur (blurTex[0] -> blurTex[1])
+    cb = {{0.0f, 1.0f, 1.0f / static_cast<float>(m_blurW), 1.0f / static_cast<float>(m_blurH)}};
+    m_context->UpdateSubresource(m_blurCB.Get(), 0, nullptr, &cb, 0, 0);
+    m_context->OMSetRenderTargets(1, m_blurRTV[1].GetAddressOf(), nullptr);
+    m_context->PSSetShaderResources(0, 1, m_blurSRV[0].GetAddressOf());
+    m_context->Draw(3, 0);
+    m_context->PSSetShaderResources(0, 1, &nullSRV);
+
+    // Restore full backbuffer target for ImGui frosted-glass compositing
+    D3D11_VIEWPORT fullVp{};
+    fullVp.Width = static_cast<float>(m_width);
+    fullVp.Height = static_cast<float>(m_height);
+    fullVp.MaxDepth = 1.0f;
+    m_context->RSSetViewports(1, &fullVp);
+    m_context->OMSetRenderTargets(1, m_rtv.GetAddressOf(), nullptr);
 }
 
 void Dx11Renderer::EndFrame(bool vsync) {

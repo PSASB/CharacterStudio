@@ -161,12 +161,12 @@ void BuildStudioCharacterMesh(const Pose& pose, int selectedJoint, MeshData& out
         return 0.0f;
     };
 
-    // Gallery artistic material palette: warm bone ceramic armor + matte charcoal woven suit + brushed titanium + SSS skin
-    const Vec3 cArmor{0.58f, 0.56f, 0.52f};
-    const Vec3 cSlate{0.19f, 0.19f, 0.20f};
-    const Vec3 cSuit{0.13f, 0.13f, 0.14f};
-    const Vec3 cTitanium{0.70f, 0.67f, 0.63f};
-    const Vec3 cSkin{0.78f, 0.58f, 0.47f};
+    // Pure gallery monochrome material palette: matte alabaster ceramic + obsidian cloth + brushed chrome + neutral skin
+    const Vec3 cArmor{0.62f, 0.62f, 0.63f};
+    const Vec3 cSlate{0.16f, 0.16f, 0.17f};
+    const Vec3 cSuit{0.08f, 0.08f, 0.085f};
+    const Vec3 cTitanium{0.78f, 0.78f, 0.80f};
+    const Vec3 cSkin{0.72f, 0.70f, 0.69f};
 
     // Pelvis & torso core (clean non-overlapping sculptural proportions)
     AppendEllipsoid(outMesh, J[J_Hips], {0.148f, 0.088f, 0.106f}, cSuit, 0.72f, 0.02f, 1.0f, jw(J_Hips));
@@ -253,50 +253,50 @@ static void PushCircle(std::vector<LineVertex>& lines, const Vec3& center, float
 void BuildViewportOverlayLines(const StudioState& state, const Pose& pose, std::vector<LineVertex>& outLines) {
     outLines.clear();
 
-    // Subtle fading radial floor grid
+    // Subtle fading neutral white radial floor grid
     if (state.showGrid) {
         const int half = 6;
         const float step = 0.5f;
         for (int i = -half; i <= half; ++i) {
             const float coord = i * step;
-            const float alpha = std::max(0.03f, 0.20f - std::abs(static_cast<float>(i)) * 0.028f);
-            const Vec4 c{0.88f, 0.85f, 0.79f, alpha};
-            outLines.push_back({{coord, 0.004f, -half * step}, {c.x, c.y, c.z, 0.0f}});
+            const float alpha = std::max(0.025f, 0.17f - std::abs(static_cast<float>(i)) * 0.024f);
+            const Vec4 c{1.0f, 1.0f, 1.0f, alpha};
+            outLines.push_back({{coord, 0.004f, -half * step}, {1.0f, 1.0f, 1.0f, 0.0f}});
             outLines.push_back({{coord, 0.004f, 0.0f}, c});
             outLines.push_back({{coord, 0.004f, 0.0f}, c});
-            outLines.push_back({{coord, 0.004f, half * step}, {c.x, c.y, c.z, 0.0f}});
+            outLines.push_back({{coord, 0.004f, half * step}, {1.0f, 1.0f, 1.0f, 0.0f}});
 
-            outLines.push_back({{-half * step, 0.004f, coord}, {c.x, c.y, c.z, 0.0f}});
+            outLines.push_back({{-half * step, 0.004f, coord}, {1.0f, 1.0f, 1.0f, 0.0f}});
             outLines.push_back({{0.0f, 0.004f, coord}, c});
             outLines.push_back({{0.0f, 0.004f, coord}, c});
-            outLines.push_back({{half * step, 0.004f, coord}, {c.x, c.y, c.z, 0.0f}});
+            outLines.push_back({{half * step, 0.004f, coord}, {1.0f, 1.0f, 1.0f, 0.0f}});
         }
-        PushCircle(outLines, {0.0f, 0.005f, 0.0f}, 0.72f, {0.88f, 0.85f, 0.79f, 0.16f}, 1, 64);
+        PushCircle(outLines, {0.0f, 0.005f, 0.0f}, 0.72f, {1.0f, 1.0f, 1.0f, 0.18f}, 1, 64);
     }
 
-    // Hairline ivory skeleton overlay (Rig mode or toggled)
+    // Hairline pure white skeleton overlay (Rig mode or toggled)
     if (state.showSkeleton || state.mode == WorkspaceMode::Rig) {
         const auto& h = GetSkeletonHierarchy();
-        const Vec4 boneCol{0.94f, 0.92f, 0.88f, state.mode == WorkspaceMode::Rig ? 0.92f : 0.72f};
+        const Vec4 boneCol{1.0f, 1.0f, 1.0f, state.mode == WorkspaceMode::Rig ? 0.92f : 0.70f};
         for (int i = 1; i < J_Count; ++i) {
             outLines.push_back({pose.positions[h[i].parent], boneCol});
             outLines.push_back({pose.positions[i], boneCol});
         }
         if (state.mode == WorkspaceMode::Rig && state.selectedJointIndex >= 0 && state.selectedJointIndex < J_Count) {
             const Vec3 jp = pose.positions[state.selectedJointIndex];
-            // Minimal tasteful warm-sand ring gizmo (3 subtle orthogonal circles)
-            PushCircle(outLines, jp, 0.145f, {0.89f, 0.72f, 0.49f, 0.95f}, 0, 40);
-            PushCircle(outLines, jp, 0.145f, {0.93f, 0.91f, 0.86f, 0.50f}, 1, 40);
-            PushCircle(outLines, jp, 0.145f, {0.72f, 0.80f, 0.86f, 0.50f}, 2, 40);
+            // Minimal monochrome white/silver ring gizmo
+            PushCircle(outLines, jp, 0.145f, {1.0f, 1.0f, 1.0f, 0.95f}, 0, 40);
+            PushCircle(outLines, jp, 0.145f, {0.82f, 0.82f, 0.82f, 0.55f}, 1, 40);
+            PushCircle(outLines, jp, 0.145f, {0.62f, 0.62f, 0.62f, 0.45f}, 2, 40);
         }
     }
 
-    // Motion Matching trajectory ribbon + amber ghost arc + foot-contact rings
+    // Motion Matching pure white/silver trajectory ribbon + monochrome foot-contact rings
     if (state.mode == WorkspaceMode::Motion) {
         if (state.showTrajectory) {
             const auto arc = EvaluateTrajectoryArc(state);
-            const Vec4 desiredCol{0.95f, 0.93f, 0.88f, 0.95f};
-            const Vec4 matchedCol{0.89f, 0.72f, 0.49f, 0.82f};
+            const Vec4 desiredCol{1.0f, 1.0f, 1.0f, 0.96f};
+            const Vec4 matchedCol{0.68f, 0.68f, 0.70f, 0.76f};
             for (size_t i = 0; i + 1 < arc.size(); ++i) {
                 outLines.push_back({arc[i].desiredPos, desiredCol});
                 outLines.push_back({arc[i + 1].desiredPos, desiredCol});
@@ -305,18 +305,17 @@ void BuildViewportOverlayLines(const StudioState& state, const Pose& pose, std::
                     outLines.push_back({arc[i + 1].matchedPos, matchedCol});
                 }
             }
-            // Small sample markers along future trajectory (+0.2s / +0.4s / +0.6s / +1.0s)
             for (size_t idx : {4u, 9u, 14u, 19u}) {
                 PushCircle(outLines, arc[idx].desiredPos, 0.045f, desiredCol, 1, 16);
             }
         }
         if (state.showFootContacts) {
-            const Vec4 sage{0.50f, 0.72f, 0.59f, 0.95f};
-            const Vec4 sand{0.89f, 0.72f, 0.49f, 0.75f};
+            const Vec4 lockedCol{1.0f, 1.0f, 1.0f, 0.95f};
+            const Vec4 liftedCol{0.55f, 0.55f, 0.58f, 0.55f};
             PushCircle(outLines, {pose.positions[J_Foot_L].x, 0.014f, pose.positions[J_Foot_L].z + 0.05f},
-                0.11f, pose.leftFootPlanted ? sage : sand, 1, 28);
+                0.11f, pose.leftFootPlanted ? lockedCol : liftedCol, 1, 28);
             PushCircle(outLines, {pose.positions[J_Foot_R].x, 0.014f, pose.positions[J_Foot_R].z + 0.05f},
-                0.11f, pose.rightFootPlanted ? sage : sand, 1, 28);
+                0.11f, pose.rightFootPlanted ? lockedCol : liftedCol, 1, 28);
         }
     }
 }

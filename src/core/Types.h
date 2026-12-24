@@ -98,9 +98,9 @@ struct StudioState {
     float exposureEv = 0.25f;
     float vignette = 0.36f;
     std::array<SkyLightPin, 3> lights = {{
-        {"Key",  0.24f, 0.26f, {1.00f, 0.90f, 0.78f}, 3.10f},
-        {"Rim",  0.76f, 0.22f, {0.72f, 0.82f, 0.98f}, 2.40f},
-        {"Fill", 0.52f, 0.45f, {0.82f, 0.84f, 0.90f}, 0.85f},
+        {"Key",  0.24f, 0.26f, {1.00f, 1.00f, 1.00f}, 3.20f},
+        {"Rim",  0.76f, 0.22f, {0.92f, 0.94f, 0.98f}, 2.60f},
+        {"Fill", 0.52f, 0.45f, {0.82f, 0.82f, 0.82f}, 0.85f},
     }};
     int ptAccumSamples = 0;
 
@@ -162,19 +162,19 @@ struct StudioState {
     void ApplyLightingPreset(LightingPreset preset) {
         lightingPreset = preset;
         if (preset == LightingPreset::StudioSoftbox) {
-            lights[0] = {"Key",  0.24f, 0.26f, {1.00f, 0.90f, 0.78f}, 3.10f};
-            lights[1] = {"Rim",  0.76f, 0.22f, {0.72f, 0.82f, 0.98f}, 2.40f};
-            lights[2] = {"Fill", 0.52f, 0.45f, {0.82f, 0.84f, 0.90f}, 0.85f};
+            lights[0] = {"Key",  0.24f, 0.26f, {1.00f, 1.00f, 1.00f}, 3.20f};
+            lights[1] = {"Rim",  0.76f, 0.22f, {0.92f, 0.94f, 0.98f}, 2.60f};
+            lights[2] = {"Fill", 0.52f, 0.45f, {0.82f, 0.82f, 0.82f}, 0.85f};
             exposureEv = 0.25f;
         } else if (preset == LightingPreset::Chiaroscuro) {
-            lights[0] = {"Key",  0.18f, 0.20f, {1.00f, 0.82f, 0.62f}, 4.20f};
-            lights[1] = {"Rim",  0.80f, 0.18f, {0.58f, 0.74f, 0.98f}, 3.20f};
-            lights[2] = {"Fill", 0.50f, 0.52f, {0.55f, 0.58f, 0.66f}, 0.28f};
+            lights[0] = {"Key",  0.18f, 0.20f, {1.00f, 1.00f, 1.00f}, 4.50f};
+            lights[1] = {"Rim",  0.80f, 0.18f, {0.95f, 0.95f, 0.95f}, 3.40f};
+            lights[2] = {"Fill", 0.50f, 0.52f, {0.50f, 0.50f, 0.50f}, 0.22f};
             exposureEv = 0.10f;
         } else {
-            lights[0] = {"Key",  0.34f, 0.16f, {0.94f, 0.96f, 1.00f}, 2.20f};
-            lights[1] = {"Rim",  0.70f, 0.30f, {0.88f, 0.92f, 0.98f}, 1.40f};
-            lights[2] = {"Fill", 0.48f, 0.38f, {0.90f, 0.92f, 0.95f}, 1.35f};
+            lights[0] = {"Key",  0.34f, 0.16f, {1.00f, 1.00f, 1.00f}, 2.30f};
+            lights[1] = {"Rim",  0.70f, 0.30f, {0.92f, 0.92f, 0.92f}, 1.50f};
+            lights[2] = {"Fill", 0.48f, 0.38f, {0.88f, 0.88f, 0.88f}, 1.35f};
             exposureEv = 0.30f;
         }
         ptAccumSamples = 0;

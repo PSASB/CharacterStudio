@@ -233,14 +233,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         cs::BuildGroundShadowDisc(pose, shadowDisc);
         cs::BuildViewportOverlayLines(state, pose, overlayLines);
 
-        // Render 3D viewport + frosted-glass ImGui UI
+        // Render 3D viewport -> blur pass for real frosted glass -> glass ImGui UI
         renderer.BeginFrame();
         renderer.RenderScene(state, state.useImportedMesh ? importedMesh : characterMesh, shadowDisc, overlayLines);
+        renderer.PrepareFrostedGlassBackdrop();
 
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
-        cs::DrawArtisticStudioUI(state, pose, smoothFps, callbacks);
+        cs::DrawArtisticStudioUI(state, pose, smoothFps, renderer.BlurredSceneSRV(), callbacks);
         ImGui::Render();
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 

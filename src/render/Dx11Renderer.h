@@ -22,12 +22,14 @@ public:
 
     void BeginFrame();
     void RenderScene(const StudioState& state, const MeshData& character, const MeshData& shadowDisc, const std::vector<LineVertex>& lines);
+    void PrepareFrostedGlassBackdrop();
     void EndFrame(bool vsync = true);
 
     bool CaptureBackbufferBmp(const std::string& path) const;
 
     ID3D11Device* Device() const { return m_device.Get(); }
     ID3D11DeviceContext* Context() const { return m_context.Get(); }
+    ID3D11ShaderResourceView* BlurredSceneSRV() const { return m_blurSRV[1].Get(); }
     uint32_t Width() const { return m_width; }
     uint32_t Height() const { return m_height; }
 
@@ -45,6 +47,19 @@ private:
     ComPtr<IDXGISwapChain> m_swapChain;
     ComPtr<ID3D11RenderTargetView> m_rtv;
     ComPtr<ID3D11DepthStencilView> m_dsv;
+
+    // Offscreen resolved scene + half-res ping-pong blur for real frosted-glass UI
+    ComPtr<ID3D11Texture2D> m_sceneTex;
+    ComPtr<ID3D11ShaderResourceView> m_sceneSRV;
+    ComPtr<ID3D11Texture2D> m_blurTex[2];
+    ComPtr<ID3D11RenderTargetView> m_blurRTV[2];
+    ComPtr<ID3D11ShaderResourceView> m_blurSRV[2];
+    ComPtr<ID3D11VertexShader> m_blurVS;
+    ComPtr<ID3D11PixelShader> m_blurPS;
+    ComPtr<ID3D11Buffer> m_blurCB;
+    ComPtr<ID3D11SamplerState> m_linearClamp;
+    uint32_t m_blurW = 640;
+    uint32_t m_blurH = 360;
 
     ComPtr<ID3D11VertexShader> m_backdropVS;
     ComPtr<ID3D11PixelShader> m_backdropPS;

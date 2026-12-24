@@ -4,54 +4,95 @@
 
 #include <imgui.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 
 namespace cs {
 
-static const ImVec4 kSand(0.886f, 0.722f, 0.486f, 1.0f);
-static const ImVec4 kSage(0.498f, 0.722f, 0.588f, 1.0f);
-static const ImVec4 kMuted(0.56f, 0.54f, 0.51f, 1.0f);
-static const ImVec4 kIvory(0.925f, 0.916f, 0.894f, 1.0f);
+static const ImVec4 kWhite(1.00f, 1.00f, 1.00f, 1.00f);
+static const ImVec4 kSilver(0.68f, 0.68f, 0.70f, 1.00f);
+static const ImVec4 kDim(0.46f, 0.46f, 0.48f, 1.00f);
 
-static bool MinimalTab(const char* label, bool active) {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1, 1, 1, 0.06f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 1, 1, 0.09f));
-    ImGui::PushStyleColor(ImGuiCol_Text, active ? kIvory : kMuted);
-    const bool clicked = ImGui::Button(label);
-    ImGui::PopStyleColor(4);
+// Draws real GPU-blurred frosted glass directly behind the current ImGui window bounds
+static void DrawGlassWindowBackdrop(void* blurredTexId, float rounding, float tintAlpha = 0.44f) {
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    const ImVec2 p0 = ImGui::GetWindowPos();
+    const ImVec2 sz = ImGui::GetWindowSize();
+    const ImVec2 p1(p0.x + sz.x, p0.y + sz.y);
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
 
-    if (active) {
-        ImVec2 mn = ImGui::GetItemRectMin();
-        ImVec2 mx = ImGui::GetItemRectMax();
-        const float cx = (mn.x + mx.x) * 0.5f;
-        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(cx, mx.y + 1.0f), 2.1f, ImGui::GetColorU32(kSand));
+    // Soft ambient shadow beneath glass panel
+    bg->AddRectFilled(ImVec2(p0.x, p0.y + 4.0f), ImVec2(p1.x, p1.y + 6.0f), IM_COL32(0, 0, 0, 80), rounding);
+
+    // Real blurred 3D viewport pixels behind the glass
+    if (blurredTexId && disp.x > 1.0f && disp.y > 1.0f) {
+        const ImVec2 uv0(Clamp(p0.x / disp.x, 0.0f, 1.0f), Clamp(p0.y / disp.y, 0.0f, 1.0f));
+        const ImVec2 uv1(Clamp(p1.x / disp.x, 0.0f, 1.0f), Clamp(p1.y / disp.y, 0.0f, 1.0f));
+        bg->AddImageRounded(reinterpret_cast<ImTextureID>(blurredTexId), p0, p1, uv0, uv1,
+                            IM_COL32(255, 255, 255, 255), rounding);
     }
+
+    // Cool-neutral dark glass tint + crisp top specular sheen
+    const int a = static_cast<int>(Clamp(tintAlpha, 0.0f, 1.0f) * 255.0f);
+    bg->AddRectFilled(p0, p1, IM_COL32(10, 10, 11, a), rounding);
+    bg->AddRectFilledMultiColor(
+        ImVec2(p0.x + 1.0f, p0.y + 1.0f), ImVec2(p1.x - 1.0f, p0.y + std::min(sz.y * 0.48f, 38.0f)),
+        IM_COL32(255, 255, 255, 24), IM_COL32(255, 255, 255, 24),
+        IM_COL32(255, 255, 255, 0),  IM_COL32(255, 255, 255, 0));
+
+    // Crisp 1px liquid-glass rim border
+    bg->AddRect(p0, p1, IM_COL32(255, 255, 255, 46), rounding, 0, 1.0f);
+}
+
+static bool GlassTab(const char* label, bool active) {
+    ImGui::PushStyleColor(ImGuiCol_Button, active ? ImVec4(1.0f, 1.0f, 1.0f, 0.16f) : ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, active ? ImVec4(1.0f, 1.0f, 1.0f, 0.20f) : ImVec4(1, 1, 1, 0.08f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1, 1, 1, 0.24f));
+    ImGui::PushStyleColor(ImGuiCol_Text, active ? kWhite : kSilver);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 13.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f, 5.0f));
+    const bool clicked = ImGui::Button(label);
+    if (active) {
+        const ImVec2 mn = ImGui::GetItemRectMin();
+        const ImVec2 mx = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddRect(mn, mx, IM_COL32(255, 255, 255, 76), 13.0f, 0, 1.0f);
+    }
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(4);
     return clicked;
 }
 
-static bool QuietPill(const char* label, bool active, float width = 0.0f) {
+static bool GlassPill(const char* label, bool active, float width = 0.0f) {
     if (active) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.886f, 0.722f, 0.486f, 0.22f));
-        ImGui::PushStyleColor(ImGuiCol_Text, kSand);
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 1.0f, 1.0f, 0.92f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.06f, 1.0f));
     } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.17f, 0.16f, 0.45f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.74f, 0.70f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 1.0f, 1.0f, 0.07f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.14f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.88f, 0.88f, 0.90f, 1.0f));
     }
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f);
     const bool clicked = ImGui::Button(label, ImVec2(width, 0.0f));
-    ImGui::PopStyleColor(2);
+    if (!active) {
+        const ImVec2 mn = ImGui::GetItemRectMin();
+        const ImVec2 mx = ImGui::GetItemRectMax();
+        ImGui::GetWindowDrawList()->AddRect(mn, mx, IM_COL32(255, 255, 255, 28), 10.0f, 0, 1.0f);
+    }
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(3);
     return clicked;
 }
 
 static bool MinimalSlider(const char* id, const char* label, float* value, float minV, float maxV, const char* fmt) {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.76f, 0.74f, 0.70f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, kSilver);
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
     char buf[48];
     std::snprintf(buf, sizeof(buf), fmt, *value);
     const float tw = ImGui::CalcTextSize(buf).x;
     ImGui::SameLine(ImGui::GetContentRegionMax().x - tw);
-    ImGui::TextColored(kIvory, "%s", buf);
+    ImGui::TextColored(kWhite, "%s", buf);
 
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 1.5f));
     ImGui::PushStyleVar(ImGuiStyleVar_GrabMinSize, 7.0f);
@@ -70,12 +111,11 @@ static void DrawHdriSkyDome(StudioState& state) {
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilledMultiColor(p0, p1,
-        IM_COL32(38, 35, 32, 255), IM_COL32(46, 48, 56, 255),
-        IM_COL32(18, 17, 16, 255), IM_COL32(24, 21, 19, 255));
-    // Soft horizon hairline
+        IM_COL32(42, 42, 44, 210), IM_COL32(58, 58, 62, 210),
+        IM_COL32(10, 10, 11, 220), IM_COL32(14, 14, 15, 220));
     const float hy = p0.y + h * 0.56f;
-    dl->AddLine(ImVec2(p0.x, hy), ImVec2(p1.x, hy), IM_COL32(236, 234, 228, 32));
-    dl->AddRect(p0, p1, IM_COL32(236, 234, 228, 28), 6.0f);
+    dl->AddLine(ImVec2(p0.x, hy), ImVec2(p1.x, hy), IM_COL32(255, 255, 255, 36));
+    dl->AddRect(p0, p1, IM_COL32(255, 255, 255, 42), 8.0f);
 
     static int activePin = -1;
     ImGui::InvisibleButton("hdri_dome", ImVec2(w, h));
@@ -102,22 +142,21 @@ static void DrawHdriSkyDome(StudioState& state) {
     for (int i = 0; i < 3; ++i) {
         const auto& L = state.lights[i];
         const ImVec2 lp(p0.x + L.u * w, p0.y + L.v * h);
-        const ImU32 col = ImGui::GetColorU32(ImVec4(L.color.x, L.color.y, L.color.z, 1.0f));
-        const ImU32 halo = ImGui::GetColorU32(ImVec4(L.color.x, L.color.y, L.color.z, 0.25f));
-        dl->AddCircleFilled(lp, 10.0f, halo);
-        dl->AddCircleFilled(lp, 4.8f, col);
-        dl->AddCircle(lp, 5.8f, IM_COL32(255, 255, 255, 190), 16, 1.1f);
+        const int brightness = static_cast<int>(Clamp(L.intensity / 3.5f, 0.45f, 1.0f) * 255.0f);
+        dl->AddCircleFilled(lp, 10.5f, IM_COL32(255, 255, 255, 36));
+        dl->AddCircleFilled(lp, 4.6f, IM_COL32(brightness, brightness, brightness, 255));
+        dl->AddCircle(lp, 5.8f, IM_COL32(255, 255, 255, 200), 16, 1.0f);
     }
 }
 
 static void SectionLabel(const char* txt) {
     ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+    ImGui::PushStyleColor(ImGuiCol_Text, kDim);
     ImGui::TextUnformatted(txt);
     ImGui::PopStyleColor();
 }
 
-void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const UiCallbacks& cb) {
+void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, void* blurredBackdropTexId, const UiCallbacks& cb) {
     const ImGuiIO& io = ImGui::GetIO();
     const float W = io.DisplaySize.x;
     const float H = io.DisplaySize.y;
@@ -125,54 +164,47 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
                                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
 
     if (!state.uiVisible) {
-        // Ultra-subtle corner hint in clean showcase mode
         ImGui::SetNextWindowPos(ImVec2(18, H - 38));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.08f, 0.08f, 0.07f, 0.35f));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
         if (ImGui::Begin("##hidden_hint", nullptr, floatFlags | ImGuiWindowFlags_NoInputs)) {
             ImGui::TextDisabled("H: Show UI   F12: Capture");
         }
         ImGui::End();
-        ImGui::PopStyleVar();
-        ImGui::PopStyleColor();
         return;
     }
 
     // 1. Top-Left Minimal Wordmark
     ImGui::SetNextWindowPos(ImVec2(20, 16));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4, 4));
     if (ImGui::Begin("##wordmark", nullptr, floatFlags | ImGuiWindowFlags_NoInputs)) {
-        ImGui::TextUnformatted("CharacterStudio");
+        ImGui::TextColored(kWhite, "CharacterStudio");
         ImGui::SameLine(0, 8);
-        ImGui::TextDisabled("M0");
+        ImGui::TextColored(kDim, "M0");
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 
-    // 2. Top-Center Floating Glass Workspace Pill (Look · Rig · Motion · Export)
-    ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 14), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 5));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
+    // 2. Top-Center Liquid-Glass Workspace Pill (Look · Rig · Motion · Export)
+    ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 12), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6, 5));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 20.0f);
     if (ImGui::Begin("##top_tabs", nullptr, floatFlags)) {
-        if (MinimalTab("Look", state.mode == WorkspaceMode::Look)) {
+        DrawGlassWindowBackdrop(blurredBackdropTexId, 20.0f, 0.46f);
+        if (GlassTab("Look", state.mode == WorkspaceMode::Look)) {
             state.mode = WorkspaceMode::Look;
             if (state.shadingMode == ShadingMode::WeightWash) state.shadingMode = ShadingMode::Lit;
         }
-        ImGui::SameLine(0, 14);
-        if (MinimalTab("Rig", state.mode == WorkspaceMode::Rig)) {
+        ImGui::SameLine(0, 4);
+        if (GlassTab("Rig", state.mode == WorkspaceMode::Rig)) {
             state.mode = WorkspaceMode::Rig;
             state.shadingMode = ShadingMode::WeightWash;
         }
-        ImGui::SameLine(0, 14);
-        if (MinimalTab("Motion", state.mode == WorkspaceMode::Motion)) {
+        ImGui::SameLine(0, 4);
+        if (GlassTab("Motion", state.mode == WorkspaceMode::Motion)) {
             state.mode = WorkspaceMode::Motion;
             if (state.shadingMode == ShadingMode::WeightWash) state.shadingMode = ShadingMode::Lit;
         }
-        ImGui::SameLine(0, 14);
-        if (MinimalTab("Export", state.mode == WorkspaceMode::Export)) {
+        ImGui::SameLine(0, 4);
+        if (GlassTab("Export", state.mode == WorkspaceMode::Export)) {
             state.mode = WorkspaceMode::Export;
             if (state.shadingMode == ShadingMode::WeightWash) state.shadingMode = ShadingMode::Lit;
         }
@@ -180,16 +212,17 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
     ImGui::End();
     ImGui::PopStyleVar(2);
 
-    // 3. Top-Right Floating RT | PT Toggle & Capture
-    ImGui::SetNextWindowPos(ImVec2(W - 20, 14), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 5));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.0f);
+    // 3. Top-Right Frosted-Glass RT | PT & Capture Pill
+    ImGui::SetNextWindowPos(ImVec2(W - 18, 12), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7, 5));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 20.0f);
     if (ImGui::Begin("##top_right", nullptr, floatFlags)) {
-        if (QuietPill("RT", state.renderMode == RenderMode::HybridRT)) {
+        DrawGlassWindowBackdrop(blurredBackdropTexId, 20.0f, 0.46f);
+        if (GlassPill("RT", state.renderMode == RenderMode::HybridRT)) {
             state.renderMode = RenderMode::HybridRT;
         }
         ImGui::SameLine(0, 4);
-        if (QuietPill("PT", state.renderMode == RenderMode::PathTracePreview)) {
+        if (GlassPill("PT", state.renderMode == RenderMode::PathTracePreview)) {
             state.renderMode = RenderMode::PathTracePreview;
             state.ptAccumSamples = 0;
         }
@@ -200,26 +233,29 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
         } else {
             std::snprintf(stat, sizeof(stat), "%.0f fps", fps);
         }
-        ImGui::TextDisabled("%s", stat);
+        ImGui::TextColored(kSilver, "%s", stat);
         ImGui::SameLine(0, 10);
-        if (QuietPill("Capture", false)) {
+        if (GlassPill("Capture", false)) {
             if (cb.onCaptureScreenshot) cb.onCaptureScreenshot();
         }
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
 
-    // 4. Right Edge Slim Floating Glass Strip (Context-aware, ultra-calm)
+    // 4. Right Edge Frosted-Glass Inspector Strip
     const float stripW = 228.0f;
     ImGui::SetNextWindowPos(ImVec2(W - 18, 60), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(stripW, 80.0f), ImVec2(stripW, H - 84.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(13, 10));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(7, 3.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(13, 11));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(7, 3.8f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
     if (ImGui::Begin("##inspector_strip", nullptr, floatFlags)) {
+        DrawGlassWindowBackdrop(blurredBackdropTexId, 16.0f, 0.48f);
+
         if (state.mode == WorkspaceMode::Look) {
-            ImGui::TextUnformatted("Sky & Lens");
+            ImGui::TextColored(kWhite, "Sky & Lens");
             ImGui::SameLine(stripW - 72.0f);
-            if (QuietPill("Import", false)) {
+            if (GlassPill("Import", false)) {
                 if (cb.onImportObj) cb.onImportObj();
             }
 
@@ -229,11 +265,11 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
             MinimalSlider("##lens", "Focal Length", &state.focalLengthMm, 24.0f, 135.0f, "%.0f mm");
             MinimalSlider("##ap", "Aperture", &state.apertureFStop, 1.4f, 11.0f, "f/%.1f");
 
-            if (QuietPill("Studio", state.lightingPreset == LightingPreset::StudioSoftbox, 61)) state.ApplyLightingPreset(LightingPreset::StudioSoftbox);
+            if (GlassPill("Studio", state.lightingPreset == LightingPreset::StudioSoftbox, 61)) state.ApplyLightingPreset(LightingPreset::StudioSoftbox);
             ImGui::SameLine(0, 4);
-            if (QuietPill("Dramatic", state.lightingPreset == LightingPreset::Chiaroscuro, 67)) state.ApplyLightingPreset(LightingPreset::Chiaroscuro);
+            if (GlassPill("Dramatic", state.lightingPreset == LightingPreset::Chiaroscuro, 67)) state.ApplyLightingPreset(LightingPreset::Chiaroscuro);
             ImGui::SameLine(0, 4);
-            if (QuietPill("Soft", state.lightingPreset == LightingPreset::Overcast, 56)) state.ApplyLightingPreset(LightingPreset::Overcast);
+            if (GlassPill("Soft", state.lightingPreset == LightingPreset::Overcast, 56)) state.ApplyLightingPreset(LightingPreset::Overcast);
 
             SectionLabel("Tone & Pass");
             const char* tones[] = {"AgX", "ACES", "Neutral"};
@@ -261,7 +297,7 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
             ImGui::SameLine(0, 38);
             ImGui::Checkbox("Vignette", &state.dofEnabled);
         } else if (state.mode == WorkspaceMode::Rig) {
-            ImGui::TextUnformatted("Rig & Skin");
+            ImGui::TextColored(kWhite, "Rig & Skin");
             SectionLabel("Bone-Map Preset");
             const char* presets[] = {"MetaHuman", "UE5 Mannequin", "Mixamo", "CC4", "Rigify", "VRM 1.0"};
             int bp = static_cast<int>(state.boneMapPreset);
@@ -272,11 +308,11 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
             }
 
             SectionLabel("Binding Solver");
-            if (QuietPill("Voxel", state.bindSolver == BindSolver::VoxelGeodesic, 62)) state.bindSolver = BindSolver::VoxelGeodesic;
+            if (GlassPill("Voxel", state.bindSolver == BindSolver::VoxelGeodesic, 62)) state.bindSolver = BindSolver::VoxelGeodesic;
             ImGui::SameLine(0, 4);
-            if (QuietPill("BBW", state.bindSolver == BindSolver::BBW, 60)) state.bindSolver = BindSolver::BBW;
+            if (GlassPill("BBW", state.bindSolver == BindSolver::BBW, 60)) state.bindSolver = BindSolver::BBW;
             ImGui::SameLine(0, 4);
-            if (QuietPill("Heat", state.bindSolver == BindSolver::Heat, 60)) state.bindSolver = BindSolver::Heat;
+            if (GlassPill("Heat", state.bindSolver == BindSolver::Heat, 60)) state.bindSolver = BindSolver::Heat;
 
             ImGui::Checkbox("Dual-Quat Skinning", &state.dqsEnabled);
             bool washOn = (state.shadingMode == ShadingMode::WeightWash);
@@ -305,14 +341,14 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
             ImGui::Checkbox("Look-At Aim", &state.lookAtAim);
 
             ImGui::Spacing();
-            if (QuietPill("Auto-Bind (M2)", true, -1.0f)) {
+            if (GlassPill("Auto-Bind (M2)", true, -1.0f)) {
                 state.PushToast("Voxel Geodesic solver scheduled for Milestone M2");
             }
         } else if (state.mode == WorkspaceMode::Motion) {
-            ImGui::TextUnformatted("Motion Match");
+            ImGui::TextColored(kWhite, "Motion Match");
             const MotionCostBreakdown cost = EvaluateMotionCost(state);
-            ImGui::TextColored(kSand, "%s  F%02d", cost.activeClip, cost.activeFrame);
-            ImGui::TextDisabled("KD-Tree  %.2f ms  |  %.1f m/s", cost.searchTimeMs, pose.speedMps);
+            ImGui::TextColored(kWhite, "%s  F%02d", cost.activeClip, cost.activeFrame);
+            ImGui::TextColored(kSilver, "KD-Tree  %.2f ms  |  %.1f m/s", cost.searchTimeMs, pose.speedMps);
 
             SectionLabel("Feature Weights");
             MinimalSlider("##wtp", "Trajectory Pos", &state.weightTrajPos, 0.0f, 2.0f, "%.2f");
@@ -325,90 +361,90 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const
             MinimalSlider("##sz", "Speed", &state.steerZ, -0.5f, 1.25f, "%.2f");
 
             SectionLabel("Cost Breakdown");
-            ImGui::ProgressBar(Clamp(cost.poseCost / 1.2f, 0.0f, 1.0f), ImVec2(-1, 6), "");
-            ImGui::ProgressBar(Clamp(cost.trajectoryCost / 1.2f, 0.0f, 1.0f), ImVec2(-1, 6), "");
-            ImGui::ProgressBar(Clamp(cost.velocityCost / 1.2f, 0.0f, 1.0f), ImVec2(-1, 6), "");
+            ImGui::ProgressBar(Clamp(cost.poseCost / 1.2f, 0.0f, 1.0f), ImVec2(-1, 5), "");
+            ImGui::ProgressBar(Clamp(cost.trajectoryCost / 1.2f, 0.0f, 1.0f), ImVec2(-1, 5), "");
+            ImGui::ProgressBar(Clamp(cost.velocityCost / 1.2f, 0.0f, 1.0f), ImVec2(-1, 5), "");
 
             ImGui::Spacing();
             ImGui::Checkbox("Trajectory Arc", &state.showTrajectory);
             ImGui::Checkbox("Foot Contacts", &state.showFootContacts);
         } else {
-            ImGui::TextUnformatted("Export");
-            ImGui::TextDisabled("%s", state.loadedAssetName.c_str());
+            ImGui::TextColored(kWhite, "Export");
+            ImGui::TextColored(kSilver, "%s", state.loadedAssetName.c_str());
             SectionLabel("Outputs");
             ImGui::Checkbox("Rigged .GLB", &state.exportRiggedGlb);
             ImGui::Checkbox("Retargeted Clips", &state.exportRetargetedClips);
             ImGui::Checkbox("Compiled .MMDB", &state.exportMmdbBinary);
             ImGui::Checkbox("C++ Runtime Header", &state.exportRuntimeHeader);
             ImGui::Spacing();
-            if (QuietPill("Import .OBJ Mesh", false, -1.0f) && cb.onImportObj) cb.onImportObj();
-            if (QuietPill("Save .mmproj", false, -1.0f) && cb.onSaveProject) cb.onSaveProject();
-            if (QuietPill("Load .mmproj", false, -1.0f) && cb.onLoadProject) cb.onLoadProject();
-            if (QuietPill("Capture Frame (F12)", true, -1.0f) && cb.onCaptureScreenshot) cb.onCaptureScreenshot();
+            if (GlassPill("Import .OBJ Mesh", false, -1.0f) && cb.onImportObj) cb.onImportObj();
+            if (GlassPill("Save .mmproj", false, -1.0f) && cb.onSaveProject) cb.onSaveProject();
+            if (GlassPill("Load .mmproj", false, -1.0f) && cb.onLoadProject) cb.onLoadProject();
+            if (GlassPill("Capture Frame (F12)", true, -1.0f) && cb.onCaptureScreenshot) cb.onCaptureScreenshot();
         }
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
 
-    // 5. Bottom-Center Floating Glass Capsule Bar (expands into sleek timeline in Motion mode)
-    ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H - 18), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 8));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
+    // 5. Bottom-Center Liquid-Glass Capsule Bar
+    ImGui::SetNextWindowPos(ImVec2(W * 0.5f, H - 16), ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10, 6));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 20.0f);
     if (ImGui::Begin("##bottom_capsule", nullptr, floatFlags)) {
-        if (QuietPill(state.playing ? "Pause" : "Play", state.playing)) {
+        DrawGlassWindowBackdrop(blurredBackdropTexId, 20.0f, 0.46f);
+        if (GlassPill(state.playing ? "Pause" : "Play", state.playing)) {
             state.playing = !state.playing;
         }
-        ImGui::SameLine(0, 12);
+        ImGui::SameLine(0, 10);
         if (state.mode == WorkspaceMode::Motion) {
-            ImGui::SetNextItemWidth(220.0f);
+            ImGui::SetNextItemWidth(210.0f);
             if (ImGui::SliderFloat("##scrub", &state.timelineScrub, 0.0f, 1.0f, "")) {
                 state.animTime = state.timelineScrub * 4.0f;
             }
             ImGui::SameLine(0, 12);
-            ImGui::TextColored(pose.leftFootPlanted ? kSage : kSand, "L");
+            ImGui::TextColored(pose.leftFootPlanted ? kWhite : kDim, "L");
             ImGui::SameLine(0, 8);
-            ImGui::TextColored(pose.rightFootPlanted ? kSage : kSand, "R");
+            ImGui::TextColored(pose.rightFootPlanted ? kWhite : kDim, "R");
             ImGui::SameLine(0, 12);
-            ImGui::TextDisabled("Idle · Start · Run · Pivot · Stop");
+            ImGui::TextColored(kSilver, "Idle · Start · Run · Pivot · Stop");
         } else {
-            if (QuietPill("Still", state.posePreset == PosePreset::Still)) { state.posePreset = PosePreset::Still; state.ptAccumSamples = 0; }
-            ImGui::SameLine(0, 6);
-            if (QuietPill("A-Pose", state.posePreset == PosePreset::APose)) { state.posePreset = PosePreset::APose; state.ptAccumSamples = 0; }
-            ImGui::SameLine(0, 6);
-            if (QuietPill("T-Pose", state.posePreset == PosePreset::TPose)) { state.posePreset = PosePreset::TPose; state.ptAccumSamples = 0; }
-            ImGui::SameLine(0, 6);
-            if (QuietPill("Squat", state.posePreset == PosePreset::Squat)) { state.posePreset = PosePreset::Squat; state.ptAccumSamples = 0; }
-            ImGui::SameLine(0, 6);
-            if (QuietPill("Stride", state.posePreset == PosePreset::Stride)) { state.posePreset = PosePreset::Stride; state.ptAccumSamples = 0; }
+            if (GlassPill("Still", state.posePreset == PosePreset::Still)) { state.posePreset = PosePreset::Still; state.ptAccumSamples = 0; }
+            ImGui::SameLine(0, 4);
+            if (GlassPill("A-Pose", state.posePreset == PosePreset::APose)) { state.posePreset = PosePreset::APose; state.ptAccumSamples = 0; }
+            ImGui::SameLine(0, 4);
+            if (GlassPill("T-Pose", state.posePreset == PosePreset::TPose)) { state.posePreset = PosePreset::TPose; state.ptAccumSamples = 0; }
+            ImGui::SameLine(0, 4);
+            if (GlassPill("Squat", state.posePreset == PosePreset::Squat)) { state.posePreset = PosePreset::Squat; state.ptAccumSamples = 0; }
+            ImGui::SameLine(0, 4);
+            if (GlassPill("Stride", state.posePreset == PosePreset::Stride)) { state.posePreset = PosePreset::Stride; state.ptAccumSamples = 0; }
         }
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
 
-    // 6. Subtle Bottom-Left Asset / Mode Label (tiny quiet caption)
-    ImGui::SetNextWindowPos(ImVec2(20, H - 36));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    // 6. Subtle Bottom-Left Caption
+    ImGui::SetNextWindowPos(ImVec2(20, H - 34));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2, 2));
     if (ImGui::Begin("##caption", nullptr, floatFlags | ImGuiWindowFlags_NoInputs)) {
         const char* backendNote = (state.renderMode == RenderMode::PathTracePreview)
             ? "PT Preview (Wicked DXR in M1)"
             : "D3D11 PBR · AgX";
-        ImGui::TextDisabled("%s   •   %s", state.loadedAssetName.c_str(), backendNote);
+        ImGui::TextColored(kDim, "%s   ·   %s", state.loadedAssetName.c_str(), backendNote);
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 
-    // 7. Transient Toast
+    // 7. Transient Glass Toast
     if (state.statusToastTimer > 0.0f && !state.statusToast.empty()) {
-        ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 64), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.11f, 0.105f, 0.095f, 0.88f));
+        ImGui::SetNextWindowPos(ImVec2(W * 0.5f, 62), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 7));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 16.0f);
         if (ImGui::Begin("##toast", nullptr, floatFlags | ImGuiWindowFlags_NoInputs)) {
-            ImGui::TextColored(kSand, "%s", state.statusToast.c_str());
+            DrawGlassWindowBackdrop(blurredBackdropTexId, 16.0f, 0.58f);
+            ImGui::TextColored(kWhite, "%s", state.statusToast.c_str());
         }
         ImGui::End();
-        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
     }
 }
 

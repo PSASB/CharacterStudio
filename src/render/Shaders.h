@@ -34,28 +34,28 @@ float4 PSMain(VSOut i) : SV_Target {
     centered.x *= 1.35;
     float d = length(centered);
 
-    float3 topCol = float3(0.115, 0.109, 0.102);
-    float3 midCol = float3(0.175, 0.165, 0.153);
-    float3 botCol = float3(0.062, 0.058, 0.055);
+    float3 topCol = float3(0.068, 0.068, 0.070);
+    float3 midCol = float3(0.145, 0.145, 0.148);
+    float3 botCol = float3(0.022, 0.022, 0.024);
 
     if (uParams.x > 0.5 && uParams.x < 1.5) {
-        // Chiaroscuro gallery
-        topCol = float3(0.052, 0.050, 0.052);
-        midCol = float3(0.115, 0.102, 0.092);
-        botCol = float3(0.032, 0.030, 0.030);
+        // High-contrast monochrome gallery
+        topCol = float3(0.020, 0.020, 0.020);
+        midCol = float3(0.095, 0.095, 0.098);
+        botCol = float3(0.008, 0.008, 0.009);
     } else if (uParams.x >= 1.5) {
-        // Overcast daylight studio
-        topCol = float3(0.19, 0.21, 0.24);
-        midCol = float3(0.26, 0.27, 0.29);
-        botCol = float3(0.10, 0.105, 0.115);
+        // Soft light-gray cyclorama
+        topCol = float3(0.16, 0.16, 0.165);
+        midCol = float3(0.24, 0.24, 0.245);
+        botCol = float3(0.075, 0.075, 0.078);
     }
 
     float3 col = lerp(midCol, topCol, smoothstep(0.0, 0.85, d));
     col = lerp(col, botCol, smoothstep(0.45, 1.05, uv.y));
 
-    // Soft sculptural key glow + delicate rim halo
-    float keyGlow = exp(-dot(uv - float2(0.38, 0.30), uv - float2(0.38, 0.30)) * 5.2) * 0.09;
-    float rimGlow = exp(-dot(uv - float2(0.56, 0.36), uv - float2(0.56, 0.36)) * 6.8) * 0.085;
+    // Soft sculptural white key glow + crisp silver rim halo
+    float keyGlow = exp(-dot(uv - float2(0.38, 0.30), uv - float2(0.38, 0.30)) * 4.8) * 0.10;
+    float rimGlow = exp(-dot(uv - float2(0.56, 0.36), uv - float2(0.56, 0.36)) * 6.5) * 0.09;
     col += uKeyColor.rgb * keyGlow + uRimColor.rgb * rimGlow;
 
     // Gentle camera vignette
@@ -66,6 +66,40 @@ float4 PSMain(VSOut i) : SV_Target {
     col += (Hash21(uv * 1024.0) - 0.5) * 0.004;
 
     return float4(col, 1.0);
+}
+)";
+
+// Separable Gaussian blur shader for real frosted-glass UI backdrop
+inline constexpr const char* kBlurHLSL = R"(
+cbuffer BlurCB : register(b0) {
+    float4 uDirAndTexel; // xy direction, zw 1/size
+};
+
+Texture2D    uSrc     : register(t0);
+SamplerState uSampler : register(s0);
+
+struct VSOut {
+    float4 pos : SV_POSITION;
+    float2 uv  : TEXCOORD0;
+};
+
+VSOut VSMain(uint id : SV_VertexID) {
+    VSOut o;
+    o.uv = float2((id << 1) & 2, id & 2);
+    o.pos = float4(o.uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    return o;
+}
+
+float4 PSMain(VSOut i) : SV_Target {
+    static const float weights[5] = { 0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216 };
+    float2 stepUv = uDirAndTexel.xy * uDirAndTexel.zw * 2.2;
+    float3 sum = uSrc.Sample(uSampler, i.uv).rgb * weights[0];
+    [unroll]
+    for (int k = 1; k < 5; ++k) {
+        sum += uSrc.Sample(uSampler, i.uv + stepUv * k).rgb * weights[k];
+        sum += uSrc.Sample(uSampler, i.uv - stepUv * k).rgb * weights[k];
+    }
+    return float4(sum, 1.0);
 }
 )";
 
@@ -204,10 +238,10 @@ float3 ToneMap(float3 c, int tm) {
         Lo += (diff * wrap + spec * saturate(NdotL)) * radiance;
     }
 
-    // Studio hemispherical IBL approximation + soft floor bounce
+    // Pure monochrome studio ambient + subtle floor bounce
     float up = N.y * 0.5 + 0.5;
-    float3 envTop = lerp(float3(0.22, 0.21, 0.20), uLightCol[0].rgb * 0.35, 0.35);
-    float3 envBot = float3(0.055, 0.050, 0.046);
+    float3 envTop = lerp(float3(0.20, 0.20, 0.21), uLightCol[0].rgb * 0.34, 0.35);
+    float3 envBot = float3(0.035, 0.035, 0.038);
     float3 ambient = lerp(envBot, envTop, up) * baseCol * (1.0 - metal * 0.55) * 0.42;
 
     // Fresnel rim + cloth sheen (matId ~ 1)
@@ -222,14 +256,14 @@ float3 ToneMap(float3 c, int tm) {
     float ptBoost = lerp(1.0, 1.16, uShading.w);
     float3 color = (ambient * ptBoost + Lo + rim * ptBoost) * ao * uCamPos.w;
 
-    // Muted monochrome-to-terracotta weight wash in Rig mode
+    // Pure black-to-white monochrome weight wash in Rig mode
     if (shade == 5) {
         float lum = dot(color, float3(0.299, 0.587, 0.114));
-        float3 mono = float3(0.26, 0.25, 0.24) * (0.55 + lum * 0.85);
-        float3 terra = float3(0.84, 0.44, 0.26);
-        float3 warm = float3(0.92, 0.72, 0.48);
-        float3 wash = lerp(mono, warm, smoothstep(0.08, 0.55, w));
-        wash = lerp(wash, terra, smoothstep(0.55, 0.95, w));
+        float3 baseDark = float3(0.11, 0.11, 0.115) * (0.65 + lum * 0.90);
+        float3 midSilver = float3(0.58, 0.58, 0.60);
+        float3 pureWhite = float3(0.98, 0.98, 0.99);
+        float3 wash = lerp(baseDark, midSilver, smoothstep(0.08, 0.58, w));
+        wash = lerp(wash, pureWhite, smoothstep(0.58, 0.96, w));
         return float4(pow(saturate(wash), 1.0 / 2.2), 1.0);
     }
 

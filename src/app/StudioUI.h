@@ -14,6 +14,6 @@ struct UiCallbacks {
     std::function<void()> onLoadProject;
 };
 
-void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, const UiCallbacks& cb);
+void DrawArtisticStudioUI(StudioState& state, const Pose& pose, float fps, void* blurredBackdropTexId, const UiCallbacks& cb);
 
 } // namespace cs

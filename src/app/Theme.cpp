@@ -8,54 +8,52 @@ void ApplyArtisticStudioTheme() {
     ImGuiStyle& s = ImGui::GetStyle();
     s.WindowPadding = ImVec2(12.0f, 10.0f);
     s.FramePadding = ImVec2(7.0f, 3.0f);
-    s.ItemSpacing = ImVec2(8.0f, 5.5f);
+    s.ItemSpacing = ImVec2(8.0f, 5.0f);
     s.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
-    s.WindowRounding = 10.0f;
-    s.ChildRounding = 7.0f;
-    s.FrameRounding = 5.0f;
-    s.PopupRounding = 8.0f;
-    s.GrabRounding = 6.0f;
-    s.TabRounding = 6.0f;
-    s.ScrollbarSize = 7.0f;
+    s.WindowRounding = 14.0f;
+    s.ChildRounding = 9.0f;
+    s.FrameRounding = 7.0f;
+    s.PopupRounding = 10.0f;
+    s.GrabRounding = 7.0f;
+    s.TabRounding = 7.0f;
+    s.ScrollbarSize = 6.0f;
     s.ScrollbarRounding = 6.0f;
-    s.WindowBorderSize = 1.0f;
+    s.WindowBorderSize = 0.0f; // Drawn manually as liquid-glass specular rim
     s.FrameBorderSize = 0.0f;
-    s.GrabMinSize = 7.0f;
+    s.GrabMinSize = 8.0f;
 
     ImVec4* c = s.Colors;
-    const ImVec4 glassBg(0.092f, 0.088f, 0.082f, 0.74f);
-    const ImVec4 glassBorder(0.92f, 0.90f, 0.86f, 0.11f);
-    const ImVec4 ivory(0.925f, 0.916f, 0.894f, 1.0f);
-    const ImVec4 muted(0.57f, 0.55f, 0.52f, 1.0f);
-    const ImVec4 sand(0.886f, 0.722f, 0.486f, 1.0f);      // Warm gallery sand accent
-    const ImVec4 sandSoft(0.886f, 0.722f, 0.486f, 0.24f);
-    const ImVec4 frameBg(0.15f, 0.14f, 0.13f, 0.65f);
-    const ImVec4 frameHover(0.22f, 0.21f, 0.19f, 0.80f);
+    const ImVec4 white(1.00f, 1.00f, 1.00f, 1.00f);
+    const ImVec4 silver(0.62f, 0.62f, 0.64f, 1.00f);
+    const ImVec4 glassHover(1.00f, 1.00f, 1.00f, 0.14f);
+    const ImVec4 glassActive(1.00f, 1.00f, 1.00f, 0.22f);
+    const ImVec4 frameBg(1.00f, 1.00f, 1.00f, 0.07f);
+    const ImVec4 border(1.00f, 1.00f, 1.00f, 0.16f);
 
-    c[ImGuiCol_Text] = ivory;
-    c[ImGuiCol_TextDisabled] = muted;
-    c[ImGuiCol_WindowBg] = glassBg;
-    c[ImGuiCol_ChildBg] = ImVec4(0.11f, 0.105f, 0.098f, 0.45f);
-    c[ImGuiCol_PopupBg] = ImVec4(0.09f, 0.086f, 0.080f, 0.94f);
-    c[ImGuiCol_Border] = glassBorder;
+    c[ImGuiCol_Text] = white;
+    c[ImGuiCol_TextDisabled] = silver;
+    c[ImGuiCol_WindowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f); // Glass backdrop painted per panel
+    c[ImGuiCol_ChildBg] = ImVec4(1.00f, 1.00f, 1.00f, 0.04f);
+    c[ImGuiCol_PopupBg] = ImVec4(0.06f, 0.06f, 0.065f, 0.92f);
+    c[ImGuiCol_Border] = border;
     c[ImGuiCol_BorderShadow] = ImVec4(0, 0, 0, 0);
     c[ImGuiCol_FrameBg] = frameBg;
-    c[ImGuiCol_FrameBgHovered] = frameHover;
-    c[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.24f, 0.21f, 0.90f);
-    c[ImGuiCol_Button] = ImVec4(0.16f, 0.15f, 0.14f, 0.55f);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.24f, 0.23f, 0.21f, 0.80f);
-    c[ImGuiCol_ButtonActive] = sandSoft;
-    c[ImGuiCol_SliderGrab] = sand;
-    c[ImGuiCol_SliderGrabActive] = ImVec4(0.95f, 0.82f, 0.62f, 1.0f);
-    c[ImGuiCol_CheckMark] = sand;
-    c[ImGuiCol_Header] = sandSoft;
-    c[ImGuiCol_HeaderHovered] = ImVec4(0.886f, 0.722f, 0.486f, 0.16f);
-    c[ImGuiCol_HeaderActive] = ImVec4(0.886f, 0.722f, 0.486f, 0.30f);
-    c[ImGuiCol_Separator] = glassBorder;
-    c[ImGuiCol_PlotHistogram] = sand;
+    c[ImGuiCol_FrameBgHovered] = glassHover;
+    c[ImGuiCol_FrameBgActive] = glassActive;
+    c[ImGuiCol_Button] = ImVec4(1.00f, 1.00f, 1.00f, 0.06f);
+    c[ImGuiCol_ButtonHovered] = glassHover;
+    c[ImGuiCol_ButtonActive] = glassActive;
+    c[ImGuiCol_SliderGrab] = white;
+    c[ImGuiCol_SliderGrabActive] = white;
+    c[ImGuiCol_CheckMark] = white;
+    c[ImGuiCol_Header] = glassActive;
+    c[ImGuiCol_HeaderHovered] = glassHover;
+    c[ImGuiCol_HeaderActive] = ImVec4(1.00f, 1.00f, 1.00f, 0.28f);
+    c[ImGuiCol_Separator] = ImVec4(1.00f, 1.00f, 1.00f, 0.10f);
+    c[ImGuiCol_PlotHistogram] = ImVec4(0.95f, 0.95f, 0.96f, 0.92f);
     c[ImGuiCol_ResizeGrip] = ImVec4(0, 0, 0, 0);
-    c[ImGuiCol_ResizeGripHovered] = sandSoft;
-    c[ImGuiCol_ResizeGripActive] = sand;
+    c[ImGuiCol_ResizeGripHovered] = glassHover;
+    c[ImGuiCol_ResizeGripActive] = white;
 }
 
 } // namespace cs
