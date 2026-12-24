@@ -14,8 +14,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fetch Dear ImGui (docking)
-        run: git clone --depth 1 --branch docking https://github.com/ocornut/imgui.git third_party/imgui
+      - name: Fetch Permissive Dependencies
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch docking https://github.com/ocornut/imgui.git third_party/imgui
+          git clone --depth 1 https://github.com/ufbx/ufbx.git third_party/ufbx
+          git clone --depth 1 https://github.com/jkuhlmann/cgltf.git third_party/cgltf
+          git clone --depth 1 https://github.com/nothings/stb.git third_party/stb
+          git clone --depth 1 https://github.com/jlblancoc/nanoflann.git third_party/nanoflann
 
       - name: Setup MSVC x64
         uses: ilammy/msvc-dev-cmd@v1
@@ -23,10 +29,10 @@ jobs:
       - name: Configure (win-x64-release)
         run: cmake --preset win-x64-release
 
-      - name: Build CharacterStudio.exe + Unit Tests
+      - name: Build CharacterStudio.exe + All Unit Tests
         run: cmake --build --preset win-x64-release
 
-      - name: Run Headless Unit Tests
+      - name: Run All Headless Unit Tests
         run: ctest --preset win-x64-release --output-on-failure
 
       - name: Verify Executable Output

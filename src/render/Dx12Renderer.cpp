@@ -1,6 +1,16 @@
 #include "Dx12Renderer.h"
 #include "Shaders.h"
 
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4996)
+#endif
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb_image_write.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
+
 #include <d3dcompiler.h>
 #include <algorithm>
 #include <cmath>
@@ -18,6 +28,7 @@ struct alignas(256) BackdropCBData12 {
     float keyColor[4];
     float rimColor[4];
     float params[4];
+    float postFx[4];
 };
 
 struct alignas(256) FrameCBData12 {
@@ -27,6 +38,7 @@ struct alignas(256) FrameCBData12 {
     float lightCol[3][4];
     float matOverrides[4];
     float shading[4];
+    float postFx[4];
 };
 
 struct alignas(256) LineCBData12 {
@@ -467,9 +479,13 @@ void Dx12Renderer::RenderScene(const StudioState& state,
     bcb.keyColor[0] = state.lights[0].color.x; bcb.keyColor[1] = state.lights[0].color.y; bcb.keyColor[2] = state.lights[0].color.z;
     bcb.rimColor[0] = state.lights[1].color.x; bcb.rimColor[1] = state.lights[1].color.y; bcb.rimColor[2] = state.lights[1].color.z;
     bcb.params[0] = static_cast<float>(state.lightingPreset);
-    bcb.params[1] = state.vignette + (state.dofEnabled ? 0.12f : 0.0f);
+    bcb.params[1] = state.vignette;
     bcb.params[2] = ptProg;
     bcb.params[3] = std::pow(2.0f, state.exposureEv);
+    bcb.postFx[0] = state.ssaoEnabled ? 1.0f : 0.0f;
+    bcb.postFx[1] = state.ssrEnabled ? 1.0f : 0.0f;
+    bcb.postFx[2] = state.bloomEnabled ? 1.0f : 0.0f;
+    bcb.postFx[3] = state.dofEnabled ? 1.0f : 0.0f;
     std::memcpy(f.cbBackdropMap, &bcb, sizeof(bcb));
 
     m_cmdList->SetPipelineState(m_psoBackdrop.Get());
@@ -499,6 +515,10 @@ void Dx12Renderer::RenderScene(const StudioState& state,
     fcb.shading[1] = static_cast<float>(state.toneMapper);
     fcb.shading[2] = state.matSkinSSS;
     fcb.shading[3] = ptProg;
+    fcb.postFx[0] = state.ssaoEnabled ? 1.0f : 0.0f;
+    fcb.postFx[1] = state.ssrEnabled ? 1.0f : 0.0f;
+    fcb.postFx[2] = state.bloomEnabled ? 1.0f : 0.0f;
+    fcb.postFx[3] = state.matAnisotropy;
     std::memcpy(f.cbFrameMap, &fcb, sizeof(fcb));
     m_cmdList->SetGraphicsRootConstantBufferView(0, f.cbFrame->GetGPUVirtualAddress());
 
@@ -575,7 +595,7 @@ void Dx12Renderer::EndFrame(bool vsync) {
     m_frameIndex = m_swapChain->GetCurrentBackBufferIndex();
 }
 
-bool Dx12Renderer::CaptureBackbufferBmp(const std::string& path) {
+bool Dx12Renderer::CaptureBackbufferImage(const std::string& path) {
     // Wait for prior work, copy current backbuffer (in RENDER_TARGET state) into readback buffer
     ID3D12Resource* bb = m_backBuffers[m_frameIndex].Get();
     D3D12_RESOURCE_DESC desc = bb->GetDesc();
@@ -631,6 +651,21 @@ bool Dx12Renderer::CaptureBackbufferBmp(const std::string& path) {
 
     const int w = static_cast<int>(desc.Width);
     const int h = static_cast<int>(desc.Height);
+
+    const bool isPng = (path.size() >= 4 &&
+                        (path.substr(path.size() - 4) == ".png" || path.substr(path.size() - 4) == ".PNG"));
+    if (isPng) {
+        std::vector<uint8_t> rgba(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        for (int y = 0; y < h; ++y) {
+            const auto* s = static_cast<const uint8_t*>(ptr) + y * fp.Footprint.RowPitch;
+            uint8_t* d = rgba.data() + static_cast<size_t>(y) * static_cast<size_t>(w) * 4;
+            std::memcpy(d, s, static_cast<size_t>(w) * 4);
+            for (int x = 0; x < w; ++x) d[x * 4 + 3] = 255;
+        }
+        readback->Unmap(0, nullptr);
+        return stbi_write_png(path.c_str(), w, h, 4, rgba.data(), w * 4) != 0;
+    }
+
     const uint32_t rowBytes = static_cast<uint32_t>(w * 3);
     const uint32_t pad = (4 - (rowBytes % 4)) % 4;
     const uint32_t dataBytes = (rowBytes + pad) * static_cast<uint32_t>(h);

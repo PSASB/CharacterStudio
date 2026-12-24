@@ -8,6 +8,7 @@ cbuffer BackdropCB : register(b0) {
     float4 uKeyColor;
     float4 uRimColor;
     float4 uParams; // x: preset (0 studio, 1 chiaroscuro, 2 overcast), y: vignette, z: ptProgress, w: exposure
+    float4 uPostFx; // x: ssao, y: ssr, z: bloom, w: dof
 };
 
 struct VSOut {
@@ -53,13 +54,15 @@ float4 PSMain(VSOut i) : SV_Target {
     float3 col = lerp(midCol, topCol, smoothstep(0.0, 0.85, d));
     col = lerp(col, botCol, smoothstep(0.45, 1.05, uv.y));
 
-    // Soft sculptural white key glow + crisp silver rim halo
-    float keyGlow = exp(-dot(uv - float2(0.38, 0.30), uv - float2(0.38, 0.30)) * 4.8) * 0.10;
-    float rimGlow = exp(-dot(uv - float2(0.56, 0.36), uv - float2(0.56, 0.36)) * 6.5) * 0.09;
+    // Soft sculptural white key glow + crisp silver rim halo (modulated by Bloom toggle)
+    float bloomAmt = lerp(0.55, 1.35, uPostFx.z);
+    float keyGlow = exp(-dot(uv - float2(0.38, 0.30), uv - float2(0.38, 0.30)) * 4.8) * 0.10 * bloomAmt;
+    float rimGlow = exp(-dot(uv - float2(0.56, 0.36), uv - float2(0.56, 0.36)) * 6.5) * 0.09 * bloomAmt;
     col += uKeyColor.rgb * keyGlow + uRimColor.rgb * rimGlow;
 
-    // Gentle camera vignette
-    float vig = 1.0 - smoothstep(0.38, 1.12, length((uv - 0.5) * float2(1.15, 1.0))) * uParams.y;
+    // Gentle camera vignette + Bokeh DoF depth softening edge cue
+    float dofVig = lerp(0.18, 0.44, uPostFx.w);
+    float vig = 1.0 - smoothstep(0.38, 1.12, length((uv - 0.5) * float2(1.15, 1.0))) * max(uParams.y, dofVig);
     col *= vig;
 
     // Ultra-subtle filmic dither to prevent banding
@@ -112,6 +115,7 @@ cbuffer FrameCB : register(b0) {
     float4 uLightCol[3];  // rgb color
     float4 uMatOverrides; // x metallic, y roughness, z clearcoat, w sheen
     float4 uShading;      // x shadingMode, y toneMapper, z skinSSS, w ptProgress
+    float4 uPostFx;       // x ssao, y ssr, z bloom, w anisotropy
 };
 
 struct VSIn {
@@ -238,23 +242,34 @@ float3 ToneMap(float3 c, int tm) {
         Lo += (diff * wrap + spec * saturate(NdotL)) * radiance;
     }
 
-    // Pure monochrome studio ambient + subtle floor bounce
+    // Studio hemispherical IBL approximation + soft floor bounce (SSR adds crisp sky reflection lobe)
     float up = N.y * 0.5 + 0.5;
     float3 envTop = lerp(float3(0.20, 0.20, 0.21), uLightCol[0].rgb * 0.34, 0.35);
     float3 envBot = float3(0.035, 0.035, 0.038);
     float3 ambient = lerp(envBot, envTop, up) * baseCol * (1.0 - metal * 0.55) * 0.42;
 
+    float3 R = reflect(-V, N);
+    float ssrFres = pow(saturate(1.0 - NdotV), 2.5) * uPostFx.y * (1.0 - rough * 0.72);
+    float3 ssrCol = lerp(float3(0.06, 0.07, 0.09), uLightCol[1].rgb * 0.55, saturate(R.y * 0.6 + 0.4));
+    // Anisotropy highlight stretch hint on brushed armor/hair
+    float anisoBoost = (1.0 + uPostFx.w * 0.45 * abs(dot(N, float3(0.0, 1.0, 0.0))));
+
     // Fresnel rim + cloth sheen (matId ~ 1)
     float fres = pow(saturate(1.0 - NdotV), 3.6);
     float sheenAmt = (matId > 0.5 && matId < 1.5) ? uMatOverrides.w * 0.55 : 0.18;
-    float3 rim = uLightCol[1].rgb * fres * sheenAmt;
+    float3 rim = uLightCol[1].rgb * fres * sheenAmt * anisoBoost + ssrCol * ssrFres * 0.42;
 
-    // Subtle height AO near feet
-    float ao = lerp(0.58, 1.0, smoothstep(0.0, 0.65, i.worldPos.y));
+    // Height & contact AO controlled by SSAO toggle
+    float aoStrength = lerp(0.95, 0.52, uPostFx.x);
+    float ao = lerp(aoStrength, 1.0, smoothstep(0.0, 0.68, i.worldPos.y));
 
-    // Path-trace preview boost (richer multi-bounce fill)
-    float ptBoost = lerp(1.0, 1.16, uShading.w);
+    // Subtle Bloom highlight lift + Path-trace preview multi-bounce fill
+    float ptBoost = lerp(1.0, 1.18, uShading.w);
     float3 color = (ambient * ptBoost + Lo + rim * ptBoost) * ao * uCamPos.w;
+    if (uPostFx.z > 0.5) {
+        float lum = dot(color, float3(0.2126, 0.7152, 0.0722));
+        color += color * saturate((lum - 0.72) * 0.45);
+    }
 
     // Pure black-to-white monochrome weight wash in Rig mode
     if (shade == 5) {

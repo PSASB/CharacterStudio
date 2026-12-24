@@ -388,7 +388,8 @@ void DrawArtisticStudioUI(StudioState& state, const Pose& /*pose*/, float fps, c
                                             ImVec2((W - modeBarW) * 0.5f, ty + 9.0f), 30.0f, false, false);
         if (mClick >= 0) {
             state.mode = static_cast<WorkspaceMode>(mClick);
-            if (state.mode == WorkspaceMode::Import && cb.onImportObj) cb.onImportObj();
+            if (state.mode == WorkspaceMode::Import && cb.onImportAsset) cb.onImportAsset();
+            if (state.mode == WorkspaceMode::Export && cb.onExportBundle) cb.onExportBundle();
         }
 
         // Right: Raster | Hybrid RTX | Path Trace  +  RTX 3060 • 256 SPP  +  Camera button

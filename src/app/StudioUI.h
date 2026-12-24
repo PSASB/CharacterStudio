@@ -8,7 +8,8 @@
 namespace cs {
 
 struct UiCallbacks {
-    std::function<void()> onImportObj;
+    std::function<void()> onImportAsset;
+    std::function<void()> onExportBundle;
     std::function<void()> onCaptureScreenshot;
     std::function<void()> onSaveProject;
     std::function<void()> onLoadProject;

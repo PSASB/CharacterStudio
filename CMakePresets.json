@@ -10,7 +10,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CS_BUILD_TESTS": "ON",
-        "CS_ENABLE_WICKED_BACKEND": "OFF"
+        "CS_ENABLE_PHYSICS": "ON"
       }
     },
     {
@@ -21,7 +21,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "CS_BUILD_TESTS": "ON",
-        "CS_ENABLE_WICKED_BACKEND": "OFF"
+        "CS_ENABLE_PHYSICS": "ON"
       }
     }
   ],

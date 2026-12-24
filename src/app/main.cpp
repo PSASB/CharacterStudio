@@ -5,13 +5,21 @@
 #include <windowsx.h>
 #include <shellapi.h>
 
+#include "../anim/IkSolver.h"
 #include "../anim/PoseLibrary.h"
 #include "../core/ProjectState.h"
 #include "../core/Types.h"
+#include "../export/GlbExporter.h"
+#include "../export/MmdbExporter.h"
+#include "../io/AssetBundle.h"
+#include "../io/BoneMapDetector.h"
 #include "../io/FileDialog.h"
 #include "../io/ObjLoader.h"
+#include "../motion_matching/MotionDatabase.h"
+#include "../physics/CharacterPhysics.h"
 #include "../render/Dx12Renderer.h"
 #include "../render/MeshBuilder.h"
+#include "../rig/AutoRigger.h"
 #include "StudioUI.h"
 #include "Theme.h"
 
@@ -20,7 +28,9 @@
 #include <backends/imgui_impl_win32.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <string>
 
@@ -80,6 +90,12 @@ static std::string ExtractFilename(const std::string& path) {
     return std::filesystem::path(path).filename().string();
 }
 
+static std::string ToLowerExt(const std::string& path) {
+    std::string ext = std::filesystem::path(path).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext;
+}
+
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     SetProcessDPIAware();
 
@@ -136,10 +152,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     };
     ImGui_ImplDX12_Init(&initInfo);
 
+    // Core subsystems (M1–M6 integrated live)
     cs::StudioState state;
     cs::MeshData characterMesh, importedMesh, shadowDisc;
     std::vector<cs::LineVertex> overlayLines;
     int captureCounter = 1;
+
+    // Build ready-to-run procedural motion matching database (nanoflann KD-tree + inertializer)
+    cs::MotionDatabase motionDb;
+    motionDb.BuildDatabase(cs::GenerateProceduralLocomotionLibrary());
+    cs::Inertializer inertializer;
+    uint32_t lastClipIdx = 0;
+    bool inertializerInit = false;
+    cs::Pose currentMmPose{};
+    cs::CharacterController physicsCtrl;
 
     std::string autoShotPath;
     int autoShotFrames = -1;
@@ -166,24 +192,55 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     }
 
     cs::UiCallbacks callbacks;
-    callbacks.onImportObj = [&]() {
+    callbacks.onImportAsset = [&]() {
         const std::string path = cs::OpenCharacterFileDialog(hwnd);
         if (path.empty()) return;
+        const std::string ext = ToLowerExt(path);
         std::string err;
-        if (cs::LoadObjMesh(path, importedMesh, err)) {
-            state.useImportedMesh = true;
-            state.loadedAssetPath = path;
-            state.loadedAssetName = ExtractFilename(path);
-            state.PushToast("Imported " + state.loadedAssetName);
+        if (ext == ".obj") {
+            if (cs::LoadObjMesh(path, importedMesh, err)) {
+                state.useImportedMesh = true;
+                state.loadedAssetPath = path;
+                state.loadedAssetName = ExtractFilename(path);
+                // Auto-bind voxel/geodesic weights for instant Rig inspection
+                const auto landmarks = cs::GenerateHumanoidLandmarks(1.78f);
+                cs::SkinBinding bind = cs::ComputeAutoSkinWeights(importedMesh, landmarks, static_cast<int>(state.bindSolver));
+                cs::UpdateWeightPreviewAttribute(importedMesh, bind, state.selectedJointIndex);
+                state.PushToast("Imported & auto-bound " + state.loadedAssetName);
+            } else {
+                state.PushToast("Import failed: " + err, 3.5f);
+            }
         } else {
-            state.PushToast("Import failed: " + err, 4.0f);
+            cs::ImportedCharacter asset;
+            if (cs::LoadCharacterAsset(path, asset, err)) {
+                importedMesh = std::move(asset.mergedMesh);
+                state.useImportedMesh = !importedMesh.Empty();
+                state.loadedAssetPath = path;
+                state.loadedAssetName = ExtractFilename(path);
+                state.boneMapPreset = asset.detectedPreset;
+                state.PushToast(std::string("Imported ") + state.loadedAssetName + " [" + cs::GetBoneMapPresetLabel(static_cast<int>(asset.detectedPreset)) + "]");
+            } else {
+                state.PushToast("Import failed: " + err, 3.5f);
+            }
+        }
+    };
+    callbacks.onExportBundle = [&]() {
+        std::filesystem::create_directories("exports");
+        const cs::MeshData& activeMesh = state.useImportedMesh ? importedMesh : characterMesh;
+        const cs::Pose exportPose = cs::EvaluateCharacterPose(state);
+        const bool glbOk = cs::ExportGlb("exports/character_hero.glb", activeMesh, &exportPose, state.loadedAssetName);
+        const bool mmdbOk = cs::SaveMmdbFile("exports/locomotion.mmdb", "exports/locomotion_schema.json", motionDb);
+        if (glbOk && mmdbOk) {
+            state.PushToast("Exported exports/character_hero.glb + locomotion.mmdb");
+        } else {
+            state.PushToast("Export failed (check exports/ permissions)", 3.5f);
         }
     };
     bool pendingCapture = false;
     std::string pendingCapturePath;
     callbacks.onCaptureScreenshot = [&]() {
         std::filesystem::create_directories("captures");
-        pendingCapturePath = "captures/capture_" + std::to_string(captureCounter++) + ".bmp";
+        pendingCapturePath = "captures/capture_" + std::to_string(captureCounter++) + ".png";
         pendingCapture = true;
     };
     callbacks.onSaveProject = [&]() {
@@ -260,7 +317,54 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             }
         }
 
-        const cs::Pose pose = cs::EvaluateCharacterPose(state);
+        // Evaluate live pose: KD-tree Motion Matching + Inertializer in Motion Match mode, PoseLibrary otherwise
+        cs::Pose pose;
+        if (state.mode == cs::WorkspaceMode::MotionMatch && motionDb.IsBuilt()) {
+            std::array<float, cs::kFeatureDim> query{};
+            const float times[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+            for (int i = 0; i < 4; ++i) {
+                query[i * 2 + 0] = state.steerX * times[i] * times[i] * 1.4f;
+                query[i * 2 + 1] = state.steerZ * times[i] * 3.2f;
+            }
+            const cs::Vec3 dir = cs::Normalize({state.steerX, 0.0f, std::max(0.15f, state.steerZ)});
+            query[8] = dir.x;  query[9] = dir.z;
+            query[10] = dir.x; query[11] = dir.z;
+            query[16] = state.steerX * 1.8f;
+            query[17] = state.steerZ * 3.2f;
+
+            cs::FeatureWeights w{};
+            w.trajPos = state.weightTrajPos;
+            w.trajDir = state.weightTrajDir;
+            w.footPos = state.weightFootPos;
+            const cs::MotionSearchResult res = motionDb.Search(query, w);
+            const cs::Pose* matchedPose = res.valid ? motionDb.GetPose(res.clipIdx, res.frameIdx) : nullptr;
+            if (matchedPose) {
+                const cs::Pose& targetPose = *matchedPose;
+                if (!inertializerInit) {
+                    currentMmPose = targetPose;
+                    lastClipIdx = res.clipIdx;
+                    inertializerInit = true;
+                } else if (res.clipIdx != lastClipIdx) {
+                    inertializer.SetHalflife(state.inertializeBlendSec);
+                    inertializer.TriggerTransition(currentMmPose, targetPose);
+                    lastClipIdx = res.clipIdx;
+                }
+                currentMmPose = inertializer.Update(dt, targetPose);
+                cs::ApplyTrajectoryWarping(currentMmPose, state.steerX * 0.25f, 0.45f);
+                pose = currentMmPose;
+            } else {
+                pose = cs::EvaluateCharacterPose(state);
+            }
+            physicsCtrl.Step(dt, cs::Vec3{state.steerX, 0.0f, state.steerZ}, false);
+        } else {
+            pose = cs::EvaluateCharacterPose(state);
+        }
+
+        // Apply live analytic foot ground lock
+        if (state.footGroundLock) {
+            cs::ApplyFootGroundLock(pose, 0.0f, 0.07f);
+        }
+
         if (!state.useImportedMesh) {
             cs::BuildStudioCharacterMesh(pose, state.selectedJointIndex, characterMesh);
         }
@@ -280,7 +384,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
 
         ++frameCount;
         if (pendingCapture) {
-            if (renderer.CaptureBackbufferBmp(pendingCapturePath)) {
+            if (renderer.CaptureBackbufferImage(pendingCapturePath)) {
                 state.PushToast("Captured " + pendingCapturePath);
             } else {
                 state.PushToast("Capture failed");
@@ -288,7 +392,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
             pendingCapture = false;
         }
         if (!autoShotPath.empty() && autoShotFrames > 0 && frameCount == autoShotFrames) {
-            renderer.CaptureBackbufferBmp(autoShotPath);
+            renderer.CaptureBackbufferImage(autoShotPath);
             running = false;
         }
         renderer.EndFrame(true);

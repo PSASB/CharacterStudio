@@ -34,7 +34,8 @@ public:
     void PrepareForImGui();
     void EndFrame(bool vsync = true);
 
-    bool CaptureBackbufferBmp(const std::string& path);
+    bool CaptureBackbufferImage(const std::string& path);
+    bool CaptureBackbufferBmp(const std::string& path) { return CaptureBackbufferImage(path); }
 
     ID3D12Device* Device() const { return m_device.Get(); }
     ID3D12CommandQueue* CommandQueue() const { return m_cmdQueue.Get(); }
