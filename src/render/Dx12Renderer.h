@@ -16,6 +16,20 @@
 
 namespace cs {
 
+struct GpuMaterialTextures {
+    uint32_t srvBaseIdx = 0; // Contiguous 4 SRVs: t0 albedo, t1 normal, t2 roughness, t3 metallic
+    bool hasAlbedo = false;
+    bool hasNormal = false;
+    bool hasRoughness = false;
+    bool hasMetallic = false;
+    float alphaCutoff = 0.0f; // > 0 enables alpha-cutout hair cards / lashes
+};
+
+struct RenderSubMeshBatch {
+    MeshData mesh;
+    int materialIndex = -1;
+};
+
 class Dx12Renderer {
 public:
     static constexpr uint32_t kFrameCount = 3;
@@ -30,9 +44,24 @@ public:
                      const MeshData& character,
                      const MeshData& shadowDisc,
                      const std::vector<LineVertex>& lines,
-                     float vpX = 0.0f, float vpY = 0.0f, float vpW = 0.0f, float vpH = 0.0f);
+                     float vpX = 0.0f, float vpY = 0.0f, float vpW = 0.0f, float vpH = 0.0f,
+                     const std::vector<RenderSubMeshBatch>* texturedBatches = nullptr,
+                     const std::vector<GpuMaterialTextures>* materials = nullptr);
     void PrepareForImGui();
     void EndFrame(bool vsync = true);
+
+    // Real PBR GPU texture loading (supports PNG, JPG, TGA, BMP via stb_image)
+    void ClearCustomMaterials();
+    bool UploadMaterialTextures(const std::string& albedoPath,
+                                const std::string& normalPath,
+                                const std::string& roughnessPath,
+                                const std::string& metallicPath,
+                                const std::vector<uint8_t>& albedoBytes,
+                                const std::vector<uint8_t>& normalBytes,
+                                const std::vector<uint8_t>& roughnessBytes,
+                                const std::vector<uint8_t>& metallicBytes,
+                                float alphaCutoff,
+                                GpuMaterialTextures& outMat);
 
     bool CaptureBackbufferImage(const std::string& path);
     bool CaptureBackbufferBmp(const std::string& path) { return CaptureBackbufferImage(path); }
@@ -47,13 +76,13 @@ public:
     uint32_t Height() const { return m_height; }
     const std::string& AdapterName() const { return m_adapterName; }
 
-    // Simple freelist descriptor allocator for ImGui DX12 1.92+
     void AllocSrvDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* outCpu, D3D12_GPU_DESCRIPTOR_HANDLE* outGpu);
     void FreeSrvDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE gpu);
 
 private:
     bool CreateDeviceAndQueue();
     bool CreateSwapChainAndViews(HWND hwnd);
+    bool CreateDefaultTextures();
     bool CreateRootSignatureAndPsos();
     bool CreateUploadBuffers();
     void ReleaseRenderTargets();
@@ -62,6 +91,12 @@ private:
                              void*& mapped,
                              size_t& capBytes,
                              size_t neededBytes);
+    bool CreateRgba8Texture(const uint8_t* rgba, int w, int h,
+                            Microsoft::WRL::ComPtr<ID3D12Resource>& outTex,
+                            D3D12_CPU_DESCRIPTOR_HANDLE dstSrv);
+    uint32_t AllocSrvBlock4();
+    D3D12_CPU_DESCRIPTOR_HANDLE GetCpuSrv(uint32_t idx) const;
+    D3D12_GPU_DESCRIPTOR_HANDLE GetGpuSrv(uint32_t idx) const;
 
     template <typename T>
     using ComPtr = Microsoft::WRL::ComPtr<T>;
@@ -69,11 +104,11 @@ private:
     struct FrameResources {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12Resource> cbBackdrop;
-        ComPtr<ID3D12Resource> cbFrame;
         ComPtr<ID3D12Resource> cbLine;
+        ComPtr<ID3D12Resource> cbFramePool; // Up to kMaxDrawsPerFrame CBVs (256B aligned)
         void* cbBackdropMap = nullptr;
-        void* cbFrameMap = nullptr;
         void* cbLineMap = nullptr;
+        void* cbFramePoolMap = nullptr;
 
         ComPtr<ID3D12Resource> charVB;
         ComPtr<ID3D12Resource> charIB;
@@ -108,6 +143,10 @@ private:
     UINT m_rtvInc = 0;
     UINT m_srvInc = 0;
     std::vector<uint32_t> m_srvFreeList;
+    uint32_t m_matSrvCursor = 16; // Slots 0..3 = defaults, 4..15 = ImGui, 16..255 = material texture tables
+
+    ComPtr<ID3D12Resource> m_defaultTex[4];
+    std::vector<ComPtr<ID3D12Resource>> m_customTextures;
 
     ComPtr<ID3D12Resource> m_backBuffers[kFrameCount];
     ComPtr<ID3D12Resource> m_depthBuffer;

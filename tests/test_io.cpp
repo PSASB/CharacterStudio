@@ -272,12 +272,22 @@ void TestGltfLoader() {
     std::filesystem::remove(tmpPath);
 }
 
+void TestHairMaterialHeuristic() {
+    assert(cs::IsLikelyHairMaterialName("MI_Hair_Cards"));
+    assert(cs::IsLikelyHairMaterialName("Eyelash_Mat"));
+    assert(cs::IsLikelyHairMaterialName("Eyebrow_Alpha"));
+    assert(cs::IsLikelyHairMaterialName("Beard_01"));
+    assert(!cs::IsLikelyHairMaterialName("MI_Head_Skin"));
+    assert(!cs::IsLikelyHairMaterialName("Armor_Chest"));
+}
+
 } // namespace
 
 int main() {
     TestBoneMapDetector();
     TestBvhLoader();
     TestGltfLoader();
+    TestHairMaterialHeuristic();
     std::puts("[io_tests] All tests passed.");
     return 0;
 }

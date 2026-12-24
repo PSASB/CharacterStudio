@@ -2,9 +2,10 @@
 #include "Shaders.h"
 
 #ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4996)
+#pragma warning(push, 0)
 #endif
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb_image.h>
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include <stb_image_write.h>
 #ifdef _MSC_VER
@@ -19,6 +20,9 @@
 #include <vector>
 
 namespace cs {
+
+static constexpr uint32_t kSrvHeapTotal = 512;
+static constexpr uint32_t kMaxMatDraws = 64;
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -39,6 +43,8 @@ struct alignas(256) FrameCBData12 {
     float matOverrides[4];
     float shading[4];
     float postFx[4];
+    float texFlags[4];
+    float alphaCutout[4];
 };
 
 struct alignas(256) LineCBData12 {
@@ -52,6 +58,7 @@ struct GpuVertex12 {
     float px, py, pz;
     float nx, ny, nz;
     float cr, cg, cb;
+    float u, v;
     float rough, metal, matId, weight;
 };
 
@@ -109,12 +116,30 @@ bool Dx12Renderer::Init(HWND hwnd, uint32_t width, uint32_t height) {
 
     if (!CreateDeviceAndQueue()) return false;
     if (!CreateSwapChainAndViews(hwnd)) return false;
-    if (!CreateRootSignatureAndPsos()) return false;
-    if (!CreateUploadBuffers()) return false;
-
     m_fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (FAILED(m_device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(m_fence.GetAddressOf())))) return false;
+
+    if (!CreateDefaultTextures()) return false;
+    if (!CreateRootSignatureAndPsos()) return false;
+    if (!CreateUploadBuffers()) return false;
     return true;
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE Dx12Renderer::GetCpuSrv(uint32_t idx) const {
+    return {m_srvHeap->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(idx) * m_srvInc};
+}
+
+D3D12_GPU_DESCRIPTOR_HANDLE Dx12Renderer::GetGpuSrv(uint32_t idx) const {
+    return {m_srvHeap->GetGPUDescriptorHandleForHeapStart().ptr + static_cast<UINT64>(idx) * m_srvInc};
+}
+
+uint32_t Dx12Renderer::AllocSrvBlock4() {
+    if (m_matSrvCursor + 4 > kSrvHeapTotal) {
+        return 0; // Fallback to default textures
+    }
+    const uint32_t base = m_matSrvCursor;
+    m_matSrvCursor += 4;
+    return base;
 }
 
 bool Dx12Renderer::CreateDeviceAndQueue() {
@@ -174,31 +199,30 @@ bool Dx12Renderer::CreateSwapChainAndViews(HWND hwnd) {
     sc1.As(&m_swapChain);
     m_frameIndex = m_swapChain->GetCurrentBackBufferIndex();
 
-    // RTV heap
     D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{};
     rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
     rtvDesc.NumDescriptors = kFrameCount;
     if (FAILED(m_device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(m_rtvHeap.GetAddressOf())))) return false;
     m_rtvInc = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
 
-    // DSV heap
     D3D12_DESCRIPTOR_HEAP_DESC dsvDesc{};
     dsvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
     dsvDesc.NumDescriptors = 1;
     if (FAILED(m_device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(m_dsvHeap.GetAddressOf())))) return false;
 
-    // Shader-visible SRV heap for Dear ImGui 1.92+
-    constexpr uint32_t kSrvCap = 64;
     D3D12_DESCRIPTOR_HEAP_DESC srvDesc{};
     srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    srvDesc.NumDescriptors = kSrvCap;
+    srvDesc.NumDescriptors = kSrvHeapTotal;
     srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     if (FAILED(m_device->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(m_srvHeap.GetAddressOf())))) return false;
     m_srvInc = m_device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    // Reserve 0..3 for default fallback textures, 4..15 for ImGui, 16..511 for material textures
     m_srvFreeList.clear();
-    for (int i = static_cast<int>(kSrvCap) - 1; i >= 0; --i) {
+    for (int i = 15; i >= 4; --i) {
         m_srvFreeList.push_back(static_cast<uint32_t>(i));
     }
+    m_matSrvCursor = 16;
 
     CreateRenderTargets();
     return true;
@@ -207,14 +231,144 @@ bool Dx12Renderer::CreateSwapChainAndViews(HWND hwnd) {
 void Dx12Renderer::AllocSrvDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE* outCpu, D3D12_GPU_DESCRIPTOR_HANDLE* outGpu) {
     const uint32_t idx = m_srvFreeList.back();
     m_srvFreeList.pop_back();
-    outCpu->ptr = m_srvHeap->GetCPUDescriptorHandleForHeapStart().ptr + static_cast<SIZE_T>(idx) * m_srvInc;
-    outGpu->ptr = m_srvHeap->GetGPUDescriptorHandleForHeapStart().ptr + static_cast<UINT64>(idx) * m_srvInc;
+    *outCpu = GetCpuSrv(idx);
+    *outGpu = GetGpuSrv(idx);
 }
 
 void Dx12Renderer::FreeSrvDescriptor(D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE /*gpu*/) {
     const SIZE_T start = m_srvHeap->GetCPUDescriptorHandleForHeapStart().ptr;
     const uint32_t idx = static_cast<uint32_t>((cpu.ptr - start) / m_srvInc);
     m_srvFreeList.push_back(idx);
+}
+
+bool Dx12Renderer::CreateRgba8Texture(const uint8_t* rgba, int w, int h,
+                                      ComPtr<ID3D12Resource>& outTex,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE dstSrv) {
+    if (!rgba || w <= 0 || h <= 0) return false;
+
+    D3D12_HEAP_PROPERTIES hp{};
+    hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC td{};
+    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    td.Width = static_cast<UINT64>(w);
+    td.Height = static_cast<UINT>(h);
+    td.DepthOrArraySize = 1;
+    td.MipLevels = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    if (FAILED(m_device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td,
+                                                 D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                 IID_PPV_ARGS(outTex.ReleaseAndGetAddressOf())))) {
+        return false;
+    }
+
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+    UINT numRows = 0;
+    UINT64 rowSize = 0, totalBytes = 0;
+    m_device->GetCopyableFootprints(&td, 0, 1, 0, &fp, &numRows, &rowSize, &totalBytes);
+
+    ComPtr<ID3D12Resource> upload;
+    void* mapped = nullptr;
+    if (!CreateUploadBuffer(m_device.Get(), totalBytes, upload, &mapped)) return false;
+
+    for (int y = 0; y < h; ++y) {
+        std::memcpy(static_cast<uint8_t*>(mapped) + y * fp.Footprint.RowPitch,
+                    rgba + static_cast<size_t>(y) * static_cast<size_t>(w) * 4,
+                    static_cast<size_t>(w) * 4);
+    }
+    upload->Unmap(0, nullptr);
+
+    WaitForGpu();
+    m_frames[m_frameIndex].allocator->Reset();
+    m_cmdList->Reset(m_frames[m_frameIndex].allocator.Get(), nullptr);
+
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = outTex.Get();
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dst.SubresourceIndex = 0;
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = upload.Get();
+    src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.PlacedFootprint = fp;
+    m_cmdList->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+
+    const auto barrier = MakeTransition(outTex.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    m_cmdList->ResourceBarrier(1, &barrier);
+    m_cmdList->Close();
+    ID3D12CommandList* lists[] = {m_cmdList.Get()};
+    m_cmdQueue->ExecuteCommandLists(1, lists);
+    WaitForGpu();
+
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    srv.Texture2D.MipLevels = 1;
+    m_device->CreateShaderResourceView(outTex.Get(), &srv, dstSrv);
+    return true;
+}
+
+bool Dx12Renderer::CreateDefaultTextures() {
+    const uint8_t white[4]  = {255, 255, 255, 255};
+    const uint8_t flatN[4]  = {128, 128, 255, 255};
+    const uint8_t rough[4]  = {128, 128, 128, 255};
+    const uint8_t metal[4]  = {0,   0,   0,   255};
+    if (!CreateRgba8Texture(white, 1, 1, m_defaultTex[0], GetCpuSrv(0))) return false;
+    if (!CreateRgba8Texture(flatN, 1, 1, m_defaultTex[1], GetCpuSrv(1))) return false;
+    if (!CreateRgba8Texture(rough, 1, 1, m_defaultTex[2], GetCpuSrv(2))) return false;
+    if (!CreateRgba8Texture(metal, 1, 1, m_defaultTex[3], GetCpuSrv(3))) return false;
+    return true;
+}
+
+void Dx12Renderer::ClearCustomMaterials() {
+    WaitForGpu();
+    m_customTextures.clear();
+    m_matSrvCursor = 16;
+}
+
+bool Dx12Renderer::UploadMaterialTextures(const std::string& albedoPath,
+                                          const std::string& normalPath,
+                                          const std::string& roughnessPath,
+                                          const std::string& metallicPath,
+                                          const std::vector<uint8_t>& albedoBytes,
+                                          const std::vector<uint8_t>& normalBytes,
+                                          const std::vector<uint8_t>& roughnessBytes,
+                                          const std::vector<uint8_t>& metallicBytes,
+                                          float alphaCutoff,
+                                          GpuMaterialTextures& outMat) {
+    outMat = {};
+    outMat.alphaCutoff = alphaCutoff;
+    const uint32_t base = AllocSrvBlock4();
+    if (base == 0) return false;
+    outMat.srvBaseIdx = base;
+
+    auto uploadSlot = [&](uint32_t slotOffset, const std::string& path, const std::vector<uint8_t>& bytes, uint32_t fallbackIdx) -> bool {
+        int w = 0, h = 0, ch = 0;
+        stbi_uc* px = nullptr;
+        if (!bytes.empty()) {
+            px = stbi_load_from_memory(bytes.data(), static_cast<int>(bytes.size()), &w, &h, &ch, 4);
+        } else if (!path.empty()) {
+            px = stbi_load(path.c_str(), &w, &h, &ch, 4);
+        }
+        if (px) {
+            ComPtr<ID3D12Resource> tex;
+            const bool ok = CreateRgba8Texture(px, w, h, tex, GetCpuSrv(base + slotOffset));
+            stbi_image_free(px);
+            if (ok) {
+                m_customTextures.push_back(tex);
+                return true;
+            }
+        }
+        // Copy default fallback SRV into this slot so t0..t3 are always valid
+        m_device->CopyDescriptorsSimple(1, GetCpuSrv(base + slotOffset), GetCpuSrv(fallbackIdx), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        return false;
+    };
+
+    outMat.hasAlbedo = uploadSlot(0, albedoPath, albedoBytes, 0);
+    outMat.hasNormal = uploadSlot(1, normalPath, normalBytes, 1);
+    outMat.hasRoughness = uploadSlot(2, roughnessPath, roughnessBytes, 2);
+    outMat.hasMetallic = uploadSlot(3, metallicPath, metallicBytes, 3);
+    return true;
 }
 
 void Dx12Renderer::ReleaseRenderTargets() {
@@ -252,14 +406,36 @@ void Dx12Renderer::CreateRenderTargets() {
 }
 
 bool Dx12Renderer::CreateRootSignatureAndPsos() {
-    D3D12_ROOT_PARAMETER param{};
-    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-    param.Descriptor.ShaderRegister = 0;
-    param.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    D3D12_DESCRIPTOR_RANGE srvRange{};
+    srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    srvRange.NumDescriptors = 4; // t0..t3
+    srvRange.BaseShaderRegister = 0;
+
+    D3D12_ROOT_PARAMETER params[2]{};
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    params[0].Descriptor.ShaderRegister = 0;
+    params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[1].DescriptorTable.NumDescriptorRanges = 1;
+    params[1].DescriptorTable.pDescriptorRanges = &srvRange;
+    params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_ANISOTROPIC;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    sampler.MaxAnisotropy = 8;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    sampler.ShaderRegister = 0;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_ROOT_SIGNATURE_DESC rsd{};
-    rsd.NumParameters = 1;
-    rsd.pParameters = &param;
+    rsd.NumParameters = 2;
+    rsd.pParameters = params;
+    rsd.NumStaticSamplers = 1;
+    rsd.pStaticSamplers = &sampler;
     rsd.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
 
     ComPtr<ID3DBlob> sigBlob, errBlob;
@@ -286,7 +462,7 @@ bool Dx12Renderer::CreateRootSignatureAndPsos() {
     auto makeRast = [](bool wire) {
         D3D12_RASTERIZER_DESC r{};
         r.FillMode = wire ? D3D12_FILL_MODE_WIREFRAME : D3D12_FILL_MODE_SOLID;
-        r.CullMode = D3D12_CULL_MODE_NONE;
+        r.CullMode = D3D12_CULL_MODE_NONE; // Double-sided for hair cards & clothing
         r.DepthClipEnable = TRUE;
         r.AntialiasedLineEnable = TRUE;
         return r;
@@ -301,7 +477,6 @@ bool Dx12Renderer::CreateRootSignatureAndPsos() {
 
     ComPtr<ID3DBlob> vs, ps;
 
-    // 1. Backdrop PSO
     if (!CompileShader12(shaders::kBackdropHLSL, "VSMain", "vs_5_0", vs.ReleaseAndGetAddressOf())) return false;
     if (!CompileShader12(shaders::kBackdropHLSL, "PSMain", "ps_5_0", ps.ReleaseAndGetAddressOf())) return false;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
@@ -318,16 +493,16 @@ bool Dx12Renderer::CreateRootSignatureAndPsos() {
     pso.SampleDesc.Count = 1;
     if (FAILED(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(m_psoBackdrop.GetAddressOf())))) return false;
 
-    // 2. PBR Solid / Wire / Shadow PSOs
     if (!CompileShader12(shaders::kPbrHLSL, "VSMain", "vs_5_0", vs.ReleaseAndGetAddressOf())) return false;
     if (!CompileShader12(shaders::kPbrHLSL, "PSMain", "ps_5_0", ps.ReleaseAndGetAddressOf())) return false;
     const D3D12_INPUT_ELEMENT_DESC pbrLayout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,  D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL",   0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"COLOR",    0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
-        {"TEXCOORD", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 36, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT,       0, 36, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 44, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
-    pso.InputLayout = {pbrLayout, 4};
+    pso.InputLayout = {pbrLayout, 5};
     pso.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
     pso.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     pso.DepthStencilState = makeDepth(true, true);
@@ -342,7 +517,6 @@ bool Dx12Renderer::CreateRootSignatureAndPsos() {
     pso.DepthStencilState = makeDepth(false, false);
     if (FAILED(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(m_psoShadow.GetAddressOf())))) return false;
 
-    // 3. Overlay Line PSO
     if (!CompileShader12(shaders::kLineHLSL, "VSMain", "vs_5_0", vs.ReleaseAndGetAddressOf())) return false;
     if (!CompileShader12(shaders::kLineHLSL, "PSMain", "ps_5_0", ps.ReleaseAndGetAddressOf())) return false;
     const D3D12_INPUT_ELEMENT_DESC lineLayout[] = {
@@ -356,7 +530,6 @@ bool Dx12Renderer::CreateRootSignatureAndPsos() {
     pso.BlendState = makeBlend(true);
     pso.DepthStencilState = makeDepth(false, false);
     if (FAILED(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(m_psoLine.GetAddressOf())))) return false;
-
     return true;
 }
 
@@ -364,8 +537,8 @@ bool Dx12Renderer::CreateUploadBuffers() {
     for (uint32_t i = 0; i < kFrameCount; ++i) {
         auto& f = m_frames[i];
         if (!CreateUploadBuffer(m_device.Get(), sizeof(BackdropCBData12), f.cbBackdrop, &f.cbBackdropMap)) return false;
-        if (!CreateUploadBuffer(m_device.Get(), sizeof(FrameCBData12), f.cbFrame, &f.cbFrameMap)) return false;
         if (!CreateUploadBuffer(m_device.Get(), sizeof(LineCBData12), f.cbLine, &f.cbLineMap)) return false;
+        if (!CreateUploadBuffer(m_device.Get(), sizeof(FrameCBData12) * kMaxMatDraws, f.cbFramePool, &f.cbFramePoolMap)) return false;
     }
     return true;
 }
@@ -391,10 +564,12 @@ void Dx12Renderer::WaitForGpu() {
 void Dx12Renderer::Shutdown() {
     WaitForGpu();
     ReleaseRenderTargets();
+    m_customTextures.clear();
+    for (auto& t : m_defaultTex) t.Reset();
     if (m_fenceEvent) { CloseHandle(m_fenceEvent); m_fenceEvent = nullptr; }
     for (auto& f : m_frames) {
         f.allocator.Reset();
-        f.cbBackdrop.Reset(); f.cbFrame.Reset(); f.cbLine.Reset();
+        f.cbBackdrop.Reset(); f.cbLine.Reset(); f.cbFramePool.Reset();
         f.charVB.Reset(); f.charIB.Reset();
         f.shadowVB.Reset(); f.shadowIB.Reset();
         f.lineVB.Reset();
@@ -447,7 +622,9 @@ void Dx12Renderer::RenderScene(const StudioState& state,
                                const MeshData& character,
                                const MeshData& shadowDisc,
                                const std::vector<LineVertex>& lines,
-                               float vpX, float vpY, float vpW, float vpH) {
+                               float vpX, float vpY, float vpW, float vpH,
+                               const std::vector<RenderSubMeshBatch>* texturedBatches,
+                               const std::vector<GpuMaterialTextures>* materials) {
     auto& f = m_frames[m_frameIndex];
     const float rw = (vpW > 10.0f) ? vpW : static_cast<float>(m_width);
     const float rh = (vpH > 10.0f) ? vpH : static_cast<float>(m_height);
@@ -457,6 +634,9 @@ void Dx12Renderer::RenderScene(const StudioState& state,
     m_cmdList->RSSetViewports(1, &viewport);
     m_cmdList->RSSetScissorRects(1, &scissor);
     m_cmdList->SetGraphicsRootSignature(m_rootSig.Get());
+
+    ID3D12DescriptorHeap* heaps[] = {m_srvHeap.Get()};
+    m_cmdList->SetDescriptorHeaps(1, heaps);
 
     const float aspect = rw / (rh > 1.0f ? rh : 1.0f);
     const Vec3 target{0.0f, state.camTargetY, 0.0f};
@@ -474,7 +654,7 @@ void Dx12Renderer::RenderScene(const StudioState& state,
         ? Clamp(static_cast<float>(state.ptAccumSamples) / 256.0f, 0.0f, 1.0f)
         : 0.0f;
 
-    // 1. Backdrop pass
+    // 1. Backdrop
     BackdropCBData12 bcb{};
     bcb.keyColor[0] = state.lights[0].color.x; bcb.keyColor[1] = state.lights[0].color.y; bcb.keyColor[2] = state.lights[0].color.z;
     bcb.rimColor[0] = state.lights[1].color.x; bcb.rimColor[1] = state.lights[1].color.y; bcb.rimColor[2] = state.lights[1].color.z;
@@ -490,71 +670,134 @@ void Dx12Renderer::RenderScene(const StudioState& state,
 
     m_cmdList->SetPipelineState(m_psoBackdrop.Get());
     m_cmdList->SetGraphicsRootConstantBufferView(0, f.cbBackdrop->GetGPUVirtualAddress());
+    m_cmdList->SetGraphicsRootDescriptorTable(1, GetGpuSrv(0));
     m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     m_cmdList->DrawInstanced(3, 1, 0, 0);
 
-    // 2. Shared Frame CBV
-    FrameCBData12 fcb{};
-    fcb.viewProj = vp;
-    fcb.camPos[0] = eye.x; fcb.camPos[1] = eye.y; fcb.camPos[2] = eye.z;
-    fcb.camPos[3] = std::pow(2.0f, state.exposureEv);
+    // Base frame constants
+    FrameCBData12 baseFcb{};
+    baseFcb.viewProj = vp;
+    baseFcb.camPos[0] = eye.x; baseFcb.camPos[1] = eye.y; baseFcb.camPos[2] = eye.z;
+    baseFcb.camPos[3] = std::pow(2.0f, state.exposureEv);
     const float rotRad = state.skyRotationDeg * 3.14159265f / 180.0f;
     for (int i = 0; i < 3; ++i) {
         const auto& L = state.lights[i];
         const float az = L.u * 6.2831853f + rotRad;
         const float el = (0.52f - L.v) * 2.8f;
         const Vec3 dir = Normalize({std::cos(el) * std::sin(az), std::max(0.08f, std::sin(el)), std::cos(el) * std::cos(az)});
-        fcb.lightDir[i][0] = dir.x; fcb.lightDir[i][1] = dir.y; fcb.lightDir[i][2] = dir.z; fcb.lightDir[i][3] = L.intensity;
-        fcb.lightCol[i][0] = L.color.x; fcb.lightCol[i][1] = L.color.y; fcb.lightCol[i][2] = L.color.z; fcb.lightCol[i][3] = 1.0f;
+        baseFcb.lightDir[i][0] = dir.x; baseFcb.lightDir[i][1] = dir.y; baseFcb.lightDir[i][2] = dir.z; baseFcb.lightDir[i][3] = L.intensity;
+        baseFcb.lightCol[i][0] = L.color.x; baseFcb.lightCol[i][1] = L.color.y; baseFcb.lightCol[i][2] = L.color.z; baseFcb.lightCol[i][3] = 1.0f;
     }
-    fcb.matOverrides[0] = state.matMetallic;
-    fcb.matOverrides[1] = state.matRoughness;
-    fcb.matOverrides[2] = state.matClearcoat;
-    fcb.matOverrides[3] = state.matSheen;
-    fcb.shading[0] = static_cast<float>(state.shadingMode);
-    fcb.shading[1] = static_cast<float>(state.toneMapper);
-    fcb.shading[2] = state.matSkinSSS;
-    fcb.shading[3] = ptProg;
-    fcb.postFx[0] = state.ssaoEnabled ? 1.0f : 0.0f;
-    fcb.postFx[1] = state.ssrEnabled ? 1.0f : 0.0f;
-    fcb.postFx[2] = state.bloomEnabled ? 1.0f : 0.0f;
-    fcb.postFx[3] = state.matAnisotropy;
-    std::memcpy(f.cbFrameMap, &fcb, sizeof(fcb));
-    m_cmdList->SetGraphicsRootConstantBufferView(0, f.cbFrame->GetGPUVirtualAddress());
+    baseFcb.matOverrides[0] = state.matMetallic;
+    baseFcb.matOverrides[1] = state.matRoughness;
+    baseFcb.matOverrides[2] = state.matClearcoat;
+    baseFcb.matOverrides[3] = state.matSheen;
+    baseFcb.shading[0] = static_cast<float>(state.shadingMode);
+    baseFcb.shading[1] = static_cast<float>(state.toneMapper);
+    baseFcb.shading[2] = state.matSkinSSS;
+    baseFcb.shading[3] = ptProg;
+    baseFcb.postFx[0] = state.ssaoEnabled ? 1.0f : 0.0f;
+    baseFcb.postFx[1] = state.ssrEnabled ? 1.0f : 0.0f;
+    baseFcb.postFx[2] = state.bloomEnabled ? 1.0f : 0.0f;
+    baseFcb.postFx[3] = state.matAnisotropy;
 
-    auto uploadAndDrawMesh = [&](ComPtr<ID3D12Resource>& vb, void*& vbMap, size_t& vbCap,
-                                 ComPtr<ID3D12Resource>& ib, void*& ibMap, size_t& ibCap,
-                                 const MeshData& mesh, ID3D12PipelineState* pso) {
-        if (mesh.Empty()) return;
-        const size_t vBytes = mesh.vertices.size() * sizeof(GpuVertex12);
-        const size_t iBytes = mesh.indices.size() * sizeof(uint32_t);
-        EnsureDynamicBuffer(vb, vbMap, vbCap, vBytes);
-        EnsureDynamicBuffer(ib, ibMap, ibCap, iBytes);
-        auto* dst = static_cast<GpuVertex12*>(vbMap);
+    uint32_t cbCursor = 0;
+    auto pushCbv = [&](const FrameCBData12& data) -> D3D12_GPU_VIRTUAL_ADDRESS {
+        const uint32_t slot = std::min(cbCursor++, kMaxMatDraws - 1);
+        std::memcpy(static_cast<uint8_t*>(f.cbFramePoolMap) + slot * sizeof(FrameCBData12), &data, sizeof(FrameCBData12));
+        return f.cbFramePool->GetGPUVirtualAddress() + static_cast<UINT64>(slot) * sizeof(FrameCBData12);
+    };
+
+    auto uploadGpuVerts = [](void* dstRaw, const MeshData& mesh) {
+        auto* dst = static_cast<GpuVertex12*>(dstRaw);
         for (size_t i = 0; i < mesh.vertices.size(); ++i) {
             const auto& v = mesh.vertices[i];
             dst[i] = {v.pos.x, v.pos.y, v.pos.z, v.normal.x, v.normal.y, v.normal.z,
-                      v.color.x, v.color.y, v.color.z, v.roughness, v.metallic, v.materialId, v.weight};
+                      v.color.x, v.color.y, v.color.z, v.uv.x, v.uv.y,
+                      v.roughness, v.metallic, v.materialId, v.weight};
         }
-        std::memcpy(ibMap, mesh.indices.data(), iBytes);
+    };
 
-        D3D12_VERTEX_BUFFER_VIEW vbv{vb->GetGPUVirtualAddress(), static_cast<UINT>(vBytes), sizeof(GpuVertex12)};
-        D3D12_INDEX_BUFFER_VIEW ibv{ib->GetGPUVirtualAddress(), static_cast<UINT>(iBytes), DXGI_FORMAT_R32_UINT};
-        m_cmdList->SetPipelineState(pso);
+    // 2. Ground contact shadow disc
+    if (!shadowDisc.Empty()) {
+        const size_t vBytes = shadowDisc.vertices.size() * sizeof(GpuVertex12);
+        const size_t iBytes = shadowDisc.indices.size() * sizeof(uint32_t);
+        EnsureDynamicBuffer(f.shadowVB, f.shadowVBMap, f.shadowVBCap, vBytes);
+        EnsureDynamicBuffer(f.shadowIB, f.shadowIBMap, f.shadowIBCap, iBytes);
+        uploadGpuVerts(f.shadowVBMap, shadowDisc);
+        std::memcpy(f.shadowIBMap, shadowDisc.indices.data(), iBytes);
+
+        D3D12_VERTEX_BUFFER_VIEW vbv{f.shadowVB->GetGPUVirtualAddress(), static_cast<UINT>(vBytes), sizeof(GpuVertex12)};
+        D3D12_INDEX_BUFFER_VIEW ibv{f.shadowIB->GetGPUVirtualAddress(), static_cast<UINT>(iBytes), DXGI_FORMAT_R32_UINT};
+        m_cmdList->SetPipelineState(m_psoShadow.Get());
+        m_cmdList->SetGraphicsRootConstantBufferView(0, pushCbv(baseFcb));
+        m_cmdList->SetGraphicsRootDescriptorTable(1, GetGpuSrv(0));
         m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         m_cmdList->IASetVertexBuffers(0, 1, &vbv);
         m_cmdList->IASetIndexBuffer(&ibv);
-        m_cmdList->DrawIndexedInstanced(static_cast<UINT>(mesh.indices.size()), 1, 0, 0, 0);
-    };
+        m_cmdList->DrawIndexedInstanced(static_cast<UINT>(shadowDisc.indices.size()), 1, 0, 0, 0);
+    }
 
-    // 3. Soft contact shadow disc
-    uploadAndDrawMesh(f.shadowVB, f.shadowVBMap, f.shadowVBCap, f.shadowIB, f.shadowIBMap, f.shadowIBCap, shadowDisc, m_psoShadow.Get());
+    // 3. Character PBR draw: multi-material textured batches when imported, else single procedural mesh
+    ID3D12PipelineState* charPso = (state.shadingMode == ShadingMode::Wireframe) ? m_psoPbrWire.Get() : m_psoPbrSolid.Get();
+    m_cmdList->SetPipelineState(charPso);
+    m_cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-    // 4. Character PBR mesh
-    uploadAndDrawMesh(f.charVB, f.charVBMap, f.charVBCap, f.charIB, f.charIBMap, f.charIBCap, character,
-                      state.shadingMode == ShadingMode::Wireframe ? m_psoPbrWire.Get() : m_psoPbrSolid.Get());
+    if (texturedBatches && !texturedBatches->empty()) {
+        size_t totalV = 0, totalI = 0;
+        for (const auto& b : *texturedBatches) { totalV += b.mesh.vertices.size(); totalI += b.mesh.indices.size(); }
+        EnsureDynamicBuffer(f.charVB, f.charVBMap, f.charVBCap, totalV * sizeof(GpuVertex12));
+        EnsureDynamicBuffer(f.charIB, f.charIBMap, f.charIBCap, totalI * sizeof(uint32_t));
 
-    // 5. Hairline overlay lines
+        size_t vOff = 0, iOff = 0;
+        for (const auto& b : *texturedBatches) {
+            if (b.mesh.Empty()) continue;
+            uploadGpuVerts(static_cast<uint8_t*>(f.charVBMap) + vOff * sizeof(GpuVertex12), b.mesh);
+            std::memcpy(static_cast<uint8_t*>(f.charIBMap) + iOff * sizeof(uint32_t), b.mesh.indices.data(), b.mesh.indices.size() * sizeof(uint32_t));
+
+            FrameCBData12 cb = baseFcb;
+            uint32_t srvBase = 0;
+            if (materials && b.materialIndex >= 0 && static_cast<size_t>(b.materialIndex) < materials->size()) {
+                const auto& m = (*materials)[static_cast<size_t>(b.materialIndex)];
+                srvBase = m.srvBaseIdx;
+                cb.texFlags[0] = m.hasAlbedo ? 1.0f : 0.0f;
+                cb.texFlags[1] = m.hasNormal ? 1.0f : 0.0f;
+                cb.texFlags[2] = m.hasRoughness ? 1.0f : 0.0f;
+                cb.texFlags[3] = m.hasMetallic ? 1.0f : 0.0f;
+                cb.alphaCutout[0] = m.alphaCutoff;
+            }
+            m_cmdList->SetGraphicsRootConstantBufferView(0, pushCbv(cb));
+            m_cmdList->SetGraphicsRootDescriptorTable(1, GetGpuSrv(srvBase));
+
+            D3D12_VERTEX_BUFFER_VIEW vbv{f.charVB->GetGPUVirtualAddress() + vOff * sizeof(GpuVertex12),
+                                         static_cast<UINT>(b.mesh.vertices.size() * sizeof(GpuVertex12)), sizeof(GpuVertex12)};
+            D3D12_INDEX_BUFFER_VIEW ibv{f.charIB->GetGPUVirtualAddress() + iOff * sizeof(uint32_t),
+                                        static_cast<UINT>(b.mesh.indices.size() * sizeof(uint32_t)), DXGI_FORMAT_R32_UINT};
+            m_cmdList->IASetVertexBuffers(0, 1, &vbv);
+            m_cmdList->IASetIndexBuffer(&ibv);
+            m_cmdList->DrawIndexedInstanced(static_cast<UINT>(b.mesh.indices.size()), 1, 0, 0, 0);
+
+            vOff += b.mesh.vertices.size();
+            iOff += b.mesh.indices.size();
+        }
+    } else if (!character.Empty()) {
+        const size_t vBytes = character.vertices.size() * sizeof(GpuVertex12);
+        const size_t iBytes = character.indices.size() * sizeof(uint32_t);
+        EnsureDynamicBuffer(f.charVB, f.charVBMap, f.charVBCap, vBytes);
+        EnsureDynamicBuffer(f.charIB, f.charIBMap, f.charIBCap, iBytes);
+        uploadGpuVerts(f.charVBMap, character);
+        std::memcpy(f.charIBMap, character.indices.data(), iBytes);
+
+        m_cmdList->SetGraphicsRootConstantBufferView(0, pushCbv(baseFcb));
+        m_cmdList->SetGraphicsRootDescriptorTable(1, GetGpuSrv(0));
+        D3D12_VERTEX_BUFFER_VIEW vbv{f.charVB->GetGPUVirtualAddress(), static_cast<UINT>(vBytes), sizeof(GpuVertex12)};
+        D3D12_INDEX_BUFFER_VIEW ibv{f.charIB->GetGPUVirtualAddress(), static_cast<UINT>(iBytes), DXGI_FORMAT_R32_UINT};
+        m_cmdList->IASetVertexBuffers(0, 1, &vbv);
+        m_cmdList->IASetIndexBuffer(&ibv);
+        m_cmdList->DrawIndexedInstanced(static_cast<UINT>(character.indices.size()), 1, 0, 0, 0);
+    }
+
+    // 4. Overlay lines
     if (!lines.empty()) {
         LineCBData12 lcb{vp};
         std::memcpy(f.cbLineMap, &lcb, sizeof(lcb));
@@ -596,7 +839,6 @@ void Dx12Renderer::EndFrame(bool vsync) {
 }
 
 bool Dx12Renderer::CaptureBackbufferImage(const std::string& path) {
-    // Wait for prior work, copy current backbuffer (in RENDER_TARGET state) into readback buffer
     ID3D12Resource* bb = m_backBuffers[m_frameIndex].Get();
     D3D12_RESOURCE_DESC desc = bb->GetDesc();
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
@@ -635,13 +877,11 @@ bool Dx12Renderer::CaptureBackbufferImage(const std::string& path) {
     const auto toRT = MakeTransition(bb, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
     m_cmdList->ResourceBarrier(1, &toRT);
 
-    // Flush copy now so BMP is written synchronously before returning
     m_cmdList->Close();
     ID3D12CommandList* lists[] = {m_cmdList.Get()};
     m_cmdQueue->ExecuteCommandLists(1, lists);
     WaitForGpu();
 
-    // Reopen allocator/list cleanly so EndFrame can finish normally
     m_frames[m_frameIndex].allocator->Reset();
     m_cmdList->Reset(m_frames[m_frameIndex].allocator.Get(), nullptr);
 

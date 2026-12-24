@@ -155,8 +155,73 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     // Core subsystems (M1–M6 integrated live)
     cs::StudioState state;
     cs::MeshData characterMesh, importedMesh, shadowDisc;
+    std::vector<cs::RenderSubMeshBatch> importedBatches;
+    std::vector<cs::GpuMaterialTextures> importedMaterials;
     std::vector<cs::LineVertex> overlayLines;
     int captureCounter = 1;
+
+    auto loadCharacterFromPath = [&](const std::string& path) {
+        if (path.empty()) return;
+        const std::string ext = ToLowerExt(path);
+        std::string err;
+        if (ext == ".obj") {
+            if (cs::LoadObjMesh(path, importedMesh, err)) {
+                renderer.ClearCustomMaterials();
+                importedBatches.clear();
+                importedMaterials.clear();
+                state.useImportedMesh = true;
+                state.loadedAssetPath = path;
+                state.loadedAssetName = ExtractFilename(path);
+                const auto landmarks = cs::GenerateHumanoidLandmarks(1.78f);
+                cs::SkinBinding bind = cs::ComputeAutoSkinWeights(importedMesh, landmarks, static_cast<int>(state.bindSolver));
+                cs::UpdateWeightPreviewAttribute(importedMesh, bind, state.selectedJointIndex);
+                state.PushToast("Imported & auto-bound " + state.loadedAssetName);
+            } else {
+                state.PushToast("Import failed: " + err, 3.5f);
+            }
+        } else {
+            cs::ImportedCharacter asset;
+            if (cs::LoadCharacterAsset(path, asset, err)) {
+                renderer.ClearCustomMaterials();
+                importedBatches.clear();
+                importedMaterials.clear();
+
+                // Upload real PBR texture SRVs for every material slot (incl. embedded GLB + hair alpha cutout)
+                importedMaterials.reserve(asset.materials.size());
+                int loadedTexCount = 0;
+                for (const auto& mat : asset.materials) {
+                    cs::GpuMaterialTextures gpuMat{};
+                    if (renderer.UploadMaterialTextures(
+                            mat.albedoPath, mat.normalPath, mat.roughnessPath, mat.metallicPath,
+                            mat.albedoBytes, mat.normalBytes, mat.roughnessBytes, mat.metallicBytes,
+                            mat.alphaCutoff, gpuMat)) {
+                        if (gpuMat.hasAlbedo) ++loadedTexCount;
+                        if (gpuMat.hasNormal) ++loadedTexCount;
+                    }
+                    importedMaterials.push_back(gpuMat);
+                }
+
+                importedBatches.reserve(asset.submeshes.size());
+                for (auto& sm : asset.submeshes) {
+                    cs::RenderSubMeshBatch b;
+                    b.mesh = std::move(sm.mesh);
+                    b.materialIndex = sm.materialIndex;
+                    importedBatches.push_back(std::move(b));
+                }
+
+                importedMesh = std::move(asset.mergedMesh);
+                state.useImportedMesh = !importedBatches.empty() || !importedMesh.Empty();
+                state.loadedAssetPath = path;
+                state.loadedAssetName = ExtractFilename(path);
+                state.boneMapPreset = asset.detectedPreset;
+                state.PushToast(std::string("Imported ") + state.loadedAssetName + " [" +
+                                cs::GetBoneMapPresetLabel(static_cast<int>(asset.detectedPreset)) +
+                                ", " + std::to_string(loadedTexCount) + " tex]");
+            } else {
+                state.PushToast("Import failed: " + err, 3.5f);
+            }
+        }
+    };
 
     // Build ready-to-run procedural motion matching database (nanoflann KD-tree + inertializer)
     cs::MotionDatabase motionDb;
@@ -168,19 +233,26 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
     cs::CharacterController physicsCtrl;
 
     std::string autoShotPath;
+    std::string autoLoadPath;
     int autoShotFrames = -1;
     int argc = 0;
     LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
         for (int i = 1; i + 1 < argc; ++i) {
             std::wstring a = argv[i];
-            if (a == L"--screenshot") {
-                const wchar_t* v = argv[i + 1];
+            auto toUtf8 = [](const wchar_t* v) {
                 const int n = WideCharToMultiByte(CP_UTF8, 0, v, -1, nullptr, 0, nullptr, nullptr);
+                std::string s;
                 if (n > 1) {
-                    autoShotPath.assign(static_cast<size_t>(n - 1), '\0');
-                    WideCharToMultiByte(CP_UTF8, 0, v, -1, autoShotPath.data(), n, nullptr, nullptr);
+                    s.assign(static_cast<size_t>(n - 1), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, v, -1, s.data(), n, nullptr, nullptr);
                 }
+                return s;
+            };
+            if (a == L"--screenshot") {
+                autoShotPath = toUtf8(argv[i + 1]);
+            } else if (a == L"--load") {
+                autoLoadPath = toUtf8(argv[i + 1]);
             } else if (a == L"--frames") {
                 autoShotFrames = _wtoi(argv[i + 1]);
             } else if (a == L"--mode") {
@@ -191,38 +263,13 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         LocalFree(argv);
     }
 
+    if (!autoLoadPath.empty()) {
+        loadCharacterFromPath(autoLoadPath);
+    }
+
     cs::UiCallbacks callbacks;
     callbacks.onImportAsset = [&]() {
-        const std::string path = cs::OpenCharacterFileDialog(hwnd);
-        if (path.empty()) return;
-        const std::string ext = ToLowerExt(path);
-        std::string err;
-        if (ext == ".obj") {
-            if (cs::LoadObjMesh(path, importedMesh, err)) {
-                state.useImportedMesh = true;
-                state.loadedAssetPath = path;
-                state.loadedAssetName = ExtractFilename(path);
-                // Auto-bind voxel/geodesic weights for instant Rig inspection
-                const auto landmarks = cs::GenerateHumanoidLandmarks(1.78f);
-                cs::SkinBinding bind = cs::ComputeAutoSkinWeights(importedMesh, landmarks, static_cast<int>(state.bindSolver));
-                cs::UpdateWeightPreviewAttribute(importedMesh, bind, state.selectedJointIndex);
-                state.PushToast("Imported & auto-bound " + state.loadedAssetName);
-            } else {
-                state.PushToast("Import failed: " + err, 3.5f);
-            }
-        } else {
-            cs::ImportedCharacter asset;
-            if (cs::LoadCharacterAsset(path, asset, err)) {
-                importedMesh = std::move(asset.mergedMesh);
-                state.useImportedMesh = !importedMesh.Empty();
-                state.loadedAssetPath = path;
-                state.loadedAssetName = ExtractFilename(path);
-                state.boneMapPreset = asset.detectedPreset;
-                state.PushToast(std::string("Imported ") + state.loadedAssetName + " [" + cs::GetBoneMapPresetLabel(static_cast<int>(asset.detectedPreset)) + "]");
-            } else {
-                state.PushToast("Import failed: " + err, 3.5f);
-            }
-        }
+        loadCharacterFromPath(cs::OpenCharacterFileDialog(hwnd));
     };
     callbacks.onExportBundle = [&]() {
         std::filesystem::create_directories("exports");
@@ -372,7 +419,15 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
         cs::BuildViewportOverlayLines(state, pose, overlayLines);
 
         renderer.BeginFrame();
-        renderer.RenderScene(state, state.useImportedMesh ? importedMesh : characterMesh, shadowDisc, overlayLines, vpX, vpY, vpW, vpH);
+        const bool hasTextured = state.useImportedMesh && !importedBatches.empty();
+        renderer.RenderScene(
+            state,
+            state.useImportedMesh ? importedMesh : characterMesh,
+            shadowDisc,
+            overlayLines,
+            vpX, vpY, vpW, vpH,
+            hasTextured ? &importedBatches : nullptr,
+            hasTextured ? &importedMaterials : nullptr);
         renderer.PrepareForImGui();
 
         ImGui_ImplDX12_NewFrame();

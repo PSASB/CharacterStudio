@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cfloat>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -24,10 +26,27 @@ struct MaterialSlot {
     std::string normalPath;
     std::string roughnessPath;
     std::string metallicPath;
+    std::vector<uint8_t> albedoBytes;
+    std::vector<uint8_t> normalBytes;
+    std::vector<uint8_t> roughnessBytes;
+    std::vector<uint8_t> metallicBytes;
     Vec3 baseColor{0.72f, 0.70f, 0.67f};
     float metallic = 0.08f;
     float roughness = 0.48f;
+    float alphaCutoff = 0.0f; // > 0 enables alpha-cutout hair cards / eyelashes
 };
+
+inline bool IsLikelyHairMaterialName(const std::string& name) {
+    std::string low;
+    low.reserve(name.size());
+    for (char c : name) low.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    return low.find("hair") != std::string::npos ||
+           low.find("lash") != std::string::npos ||
+           low.find("brow") != std::string::npos ||
+           low.find("beard") != std::string::npos ||
+           low.find("fur") != std::string::npos ||
+           low.find("strand") != std::string::npos;
+}
 
 struct ImportedBone {
     std::string name;

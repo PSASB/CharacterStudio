@@ -136,6 +136,25 @@ bool LoadFbxCharacter(const std::string& path, ImportedCharacter& outChar, std::
             slot.metallicPath = ExtractTexturePath(mat->pbr.metalness.texture);
         }
 
+        // Resolve relative texture paths next to the FBX file
+        const auto baseDir = std::filesystem::path(path).parent_path();
+        auto resolveTex = [&](std::string& tp) {
+            if (tp.empty()) return;
+            std::filesystem::path p(tp);
+            if (!std::filesystem::exists(p) && !baseDir.empty()) {
+                const auto rel = baseDir / p.filename();
+                if (std::filesystem::exists(rel)) tp = rel.string();
+            }
+        };
+        resolveTex(slot.albedoPath);
+        resolveTex(slot.normalPath);
+        resolveTex(slot.roughnessPath);
+        resolveTex(slot.metallicPath);
+
+        if (IsLikelyHairMaterialName(slot.name) || mat->features.opacity.enabled) {
+            slot.alphaCutoff = 0.35f;
+        }
+
         materialToIndex[mat] = static_cast<int>(outChar.materials.size());
         outChar.materials.push_back(std::move(slot));
     }
@@ -287,6 +306,7 @@ bool LoadFbxCharacter(const std::string& path, ImportedCharacter& outChar, std::
         const ufbx_matrix geomToWorld = node->geometry_to_world;
         const bool hasNormals = mesh->vertex_normal.exists;
         const bool hasColors = mesh->vertex_color.exists;
+        const bool hasUvs = mesh->vertex_uv.exists;
 
         sub.mesh.vertices.reserve(mesh->num_triangles * 3);
         sub.mesh.indices.reserve(mesh->num_triangles * 3);
@@ -350,6 +370,10 @@ bool LoadFbxCharacter(const std::string& path, ImportedCharacter& outChar, std::
                         };
                     } else {
                         v.color = matColor;
+                    }
+                    if (hasUvs) {
+                        const ufbx_vec2 u = ufbx_get_vertex_vec2(&mesh->vertex_uv, meshIdx);
+                        v.uv = {static_cast<float>(u.x), 1.0f - static_cast<float>(u.y)};
                     }
                     v.roughness = matRough;
                     v.metallic = matMetal;

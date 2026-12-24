@@ -16,6 +16,8 @@
 #endif
 
 #include <algorithm>
+#include <cstring>
+#include <filesystem>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -37,16 +39,32 @@ std::string SafeStr(const char* s) {
     return s ? std::string(s) : std::string();
 }
 
-std::string TextureUri(const cgltf_texture_view& view) {
+std::string TextureUri(const cgltf_texture_view& view, const std::filesystem::path& baseDir) {
     if (!view.texture || !view.texture->image || !view.texture->image->uri) {
         return {};
     }
     std::string uri = view.texture->image->uri;
-    // Skip inline base64 data URIs when storing referenced texture file paths.
     if (uri.rfind("data:", 0) == 0) {
         return {};
     }
-    return uri;
+    std::filesystem::path p(uri);
+    if (p.is_relative() && !baseDir.empty()) {
+        p = baseDir / p;
+    }
+    return p.string();
+}
+
+void ExtractTextureBytes(const cgltf_texture_view& view, std::vector<uint8_t>& outBytes) {
+    outBytes.clear();
+    if (!view.texture || !view.texture->image || !view.texture->image->buffer_view) {
+        return;
+    }
+    const cgltf_buffer_view* bv = view.texture->image->buffer_view;
+    if (!bv->buffer || !bv->buffer->data || bv->size == 0) {
+        return;
+    }
+    const auto* ptr = static_cast<const uint8_t*>(bv->buffer->data) + bv->offset;
+    outBytes.assign(ptr, ptr + bv->size);
 }
 
 Vec3 TransformPointColMajor(const cgltf_float m[16], const Vec3& p) {
@@ -116,7 +134,8 @@ bool LoadGltfCharacter(const std::string& path, ImportedCharacter& outChar, std:
 
     const cgltf_data* data = guard.data;
 
-    // 1. Extract PBR materials
+    // 1. Extract PBR materials (with resolved file paths + embedded GLB image bytes)
+    const std::filesystem::path gltfDir = std::filesystem::path(path).parent_path();
     std::unordered_map<const cgltf_material*, int> matToIdx;
     outChar.materials.reserve(data->materials_count);
     for (cgltf_size mi = 0; mi < data->materials_count; ++mi) {
@@ -135,11 +154,20 @@ bool LoadGltfCharacter(const std::string& path, ImportedCharacter& outChar, std:
             };
             slot.metallic = Clamp(pbr.metallic_factor, 0.0f, 1.0f);
             slot.roughness = Clamp(pbr.roughness_factor, 0.04f, 1.0f);
-            slot.albedoPath = TextureUri(pbr.base_color_texture);
-            slot.roughnessPath = TextureUri(pbr.metallic_roughness_texture);
+            slot.albedoPath = TextureUri(pbr.base_color_texture, gltfDir);
+            ExtractTextureBytes(pbr.base_color_texture, slot.albedoBytes);
+            slot.roughnessPath = TextureUri(pbr.metallic_roughness_texture, gltfDir);
+            ExtractTextureBytes(pbr.metallic_roughness_texture, slot.roughnessBytes);
             slot.metallicPath = slot.roughnessPath;
+            slot.metallicBytes = slot.roughnessBytes;
         }
-        slot.normalPath = TextureUri(m.normal_texture);
+        slot.normalPath = TextureUri(m.normal_texture, gltfDir);
+        ExtractTextureBytes(m.normal_texture, slot.normalBytes);
+        if (m.alpha_mode == cgltf_alpha_mode_mask) {
+            slot.alphaCutoff = m.alpha_cutoff > 0.0f ? m.alpha_cutoff : 0.35f;
+        } else if (IsLikelyHairMaterialName(slot.name)) {
+            slot.alphaCutoff = 0.35f;
+        }
         matToIdx[&m] = static_cast<int>(outChar.materials.size());
         outChar.materials.push_back(std::move(slot));
     }
@@ -219,6 +247,7 @@ bool LoadGltfCharacter(const std::string& path, ImportedCharacter& outChar, std:
                 continue;
             }
             const cgltf_accessor* normAcc = FindAttribute(prim, cgltf_attribute_type_normal);
+            const cgltf_accessor* uvAcc = FindAttribute(prim, cgltf_attribute_type_texcoord, 0);
             const cgltf_accessor* colAcc = FindAttribute(prim, cgltf_attribute_type_color, 0);
             const cgltf_accessor* wtAcc = FindAttribute(prim, cgltf_attribute_type_weights, 0);
 
@@ -266,6 +295,11 @@ bool LoadGltfCharacter(const std::string& path, ImportedCharacter& outChar, std:
                     float w[4] = {0.0f, 0.0f, 0.0f, 0.0f};
                     cgltf_accessor_read_float(wtAcc, vi, w, 4);
                     v.weight = Clamp(std::max({w[0], w[1], w[2], w[3]}), 0.0f, 1.0f);
+                }
+                if (uvAcc && vi < uvAcc->count) {
+                    float uv[2] = {0.0f, 0.0f};
+                    cgltf_accessor_read_float(uvAcc, vi, uv, 2);
+                    v.uv = {uv[0], uv[1]};
                 }
                 v.roughness = matRough;
                 v.metallic = matMetal;

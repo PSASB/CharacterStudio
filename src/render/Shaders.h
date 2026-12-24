@@ -106,7 +106,7 @@ float4 PSMain(VSOut i) : SV_Target {
 }
 )";
 
-// Cook-Torrance GGX PBR shader + Clearcoat + Cloth Sheen + Skin SSS + AgX/ACES/Neutral
+// Cook-Torrance GGX PBR shader + PBR Texture SRVs + Hair-Card Alpha Cutout + Clearcoat + Cloth Sheen + Skin SSS + AgX/ACES/Neutral
 inline constexpr const char* kPbrHLSL = R"(
 cbuffer FrameCB : register(b0) {
     row_major float4x4 uViewProj;
@@ -116,13 +116,22 @@ cbuffer FrameCB : register(b0) {
     float4 uMatOverrides; // x metallic, y roughness, z clearcoat, w sheen
     float4 uShading;      // x shadingMode, y toneMapper, z skinSSS, w ptProgress
     float4 uPostFx;       // x ssao, y ssr, z bloom, w anisotropy
+    float4 uTexFlags;     // x hasAlbedo, y hasNormal, z hasRough, w hasMetal
+    float4 uAlphaCutout;  // x alphaCutoff (0=opaque, >0 hair/lash cutout), yzw unused
 };
+
+Texture2D    uAlbedoTex : register(t0);
+Texture2D    uNormalTex : register(t1);
+Texture2D    uRoughTex  : register(t2);
+Texture2D    uMetalTex  : register(t3);
+SamplerState uLinear    : register(s0);
 
 struct VSIn {
     float3 pos      : POSITION;
     float3 normal   : NORMAL;
     float3 color    : COLOR;
-    float4 matData  : TEXCOORD0; // x rough, y metal, z matId, w weight
+    float2 uv       : TEXCOORD0;
+    float4 matData  : TEXCOORD1; // x rough, y metal, z matId, w weight
 };
 
 struct VSOut {
@@ -130,7 +139,8 @@ struct VSOut {
     float3 worldPos : TEXCOORD0;
     float3 normal   : TEXCOORD1;
     float3 color    : TEXCOORD2;
-    float4 matData  : TEXCOORD3;
+    float2 uv       : TEXCOORD3;
+    float4 matData  : TEXCOORD4;
 };
 
 VSOut VSMain(VSIn v) {
@@ -139,11 +149,26 @@ VSOut VSMain(VSIn v) {
     o.worldPos = v.pos;
     o.normal = normalize(v.normal);
     o.color = v.color;
+    o.uv = v.uv;
     o.matData = v.matData;
     return o;
 }
 
 static const float PI = 3.14159265;
+
+float3 PerturbNormal(float3 N, float3 V, float2 uv, float3 mapN) {
+    float3 dp1 = ddx(V);
+    float3 dp2 = ddy(V);
+    float2 duv1 = ddx(uv);
+    float2 duv2 = ddy(uv);
+    float3 dp2perp = cross(dp2, N);
+    float3 dp1perp = cross(N, dp1);
+    float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+    float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+    float invmax = rsqrt(max(dot(T, T), dot(B, B)) + 1e-6);
+    float3x3 TBN = float3x3(T * invmax, B * invmax, N);
+    return normalize(mul(mapN, TBN));
+}
 
 float D_GGX(float NdotH, float alpha) {
     float a2 = alpha * alpha;
@@ -191,6 +216,25 @@ float3 ToneMap(float3 c, int tm) {
     if (matId < -0.5) {
         float alpha = saturate(1.0 - w) * 0.68;
         return float4(0.015, 0.014, 0.013, alpha * alpha);
+    }
+
+    // Real PBR texture sampling (sRGB albedo + hair-card alpha cutout + normal + rough/metal)
+    if (uTexFlags.x > 0.5) {
+        float4 albedoSample = uAlbedoTex.Sample(uLinear, i.uv);
+        if (uAlphaCutout.x > 0.01) {
+            clip(albedoSample.a - uAlphaCutout.x);
+        }
+        baseCol = pow(max(albedoSample.rgb, 0.0), 2.2) * baseCol;
+    }
+    if (uTexFlags.y > 0.5) {
+        float3 nMap = uNormalTex.Sample(uLinear, i.uv).xyz * 2.0 - 1.0;
+        N = PerturbNormal(N, i.worldPos, i.uv, nMap);
+    }
+    if (uTexFlags.z > 0.5) {
+        rough = clamp(uRoughTex.Sample(uLinear, i.uv).g, 0.06, 0.98);
+    }
+    if (uTexFlags.w > 0.5) {
+        metal = clamp(uMetalTex.Sample(uLinear, i.uv).b, 0.0, 1.0);
     }
 
     int shade = (int)round(uShading.x);

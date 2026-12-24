@@ -200,6 +200,7 @@ struct Vertex {
     Vec3 pos;
     Vec3 normal;
     Vec3 color;
+    Vec2 uv{0.0f, 0.0f};
     float roughness = 0.45f;
     float metallic = 0.15f;
     float materialId = 0.0f;
